@@ -1,0 +1,206 @@
+import { env } from "cloudflare:workers";
+
+const SCHEMA_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS cellars (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    created_by TEXT NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS memberships (
+    cellar_id TEXT NOT NULL REFERENCES cellars(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL DEFAULT 'member',
+    joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (cellar_id, user_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS invitations (
+    id TEXT PRIMARY KEY NOT NULL,
+    cellar_id TEXT NOT NULL REFERENCES cellars(id) ON DELETE CASCADE,
+    email TEXT,
+    token_hash TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL DEFAULT 'pending',
+    expires_at TEXT NOT NULL,
+    created_by TEXT NOT NULL REFERENCES users(id),
+    accepted_by TEXT REFERENCES users(id),
+    accepted_at TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS wine_products (
+    id TEXT PRIMARY KEY NOT NULL,
+    cellar_id TEXT NOT NULL REFERENCES cellars(id) ON DELETE CASCADE,
+    barcode TEXT NOT NULL,
+    name TEXT NOT NULL,
+    producer TEXT,
+    wine_type TEXT NOT NULL DEFAULT 'red',
+    country TEXT,
+    region TEXT,
+    grapes_json TEXT NOT NULL DEFAULT '[]',
+    image_url TEXT,
+    data_source TEXT NOT NULL DEFAULT 'manual',
+    source_url TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS wine_vintages (
+    id TEXT PRIMARY KEY NOT NULL,
+    product_id TEXT NOT NULL REFERENCES wine_products(id) ON DELETE CASCADE,
+    vintage_label TEXT NOT NULL,
+    drink_start TEXT,
+    drink_end TEXT,
+    drink_source TEXT NOT NULL DEFAULT 'estimate',
+    drink_confidence TEXT NOT NULL DEFAULT 'low',
+    drink_explanation TEXT,
+    drink_window_manual INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS bottles (
+    id TEXT PRIMARY KEY NOT NULL,
+    cellar_id TEXT NOT NULL REFERENCES cellars(id) ON DELETE CASCADE,
+    vintage_id TEXT NOT NULL REFERENCES wine_vintages(id),
+    status TEXT NOT NULL DEFAULT 'available' CHECK(status IN ('available', 'consumed')),
+    added_by TEXT NOT NULL REFERENCES users(id),
+    added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    consumed_by TEXT REFERENCES users(id),
+    consumed_at TEXT,
+    consumption_id TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS consumptions (
+    id TEXT PRIMARY KEY NOT NULL,
+    cellar_id TEXT NOT NULL REFERENCES cellars(id) ON DELETE CASCADE,
+    bottle_id TEXT NOT NULL UNIQUE REFERENCES bottles(id),
+    user_id TEXT NOT NULL REFERENCES users(id),
+    consumed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    rating INTEGER CHECK(rating IS NULL OR rating BETWEEN 1 AND 5),
+    note TEXT,
+    food_tags_json TEXT NOT NULL DEFAULT '[]',
+    occasion_tags_json TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS tags (
+    id TEXT PRIMARY KEY NOT NULL,
+    cellar_id TEXT NOT NULL REFERENCES cellars(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL DEFAULT 'burgundy',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS wine_tags (
+    vintage_id TEXT NOT NULL REFERENCES wine_vintages(id) ON DELETE CASCADE,
+    tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (vintage_id, tag_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS product_lookup_cache (
+    barcode TEXT PRIMARY KEY NOT NULL,
+    provider TEXT NOT NULL,
+    status TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    fetched_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_memberships_user_id ON memberships(user_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_invitations_cellar_status ON invitations(cellar_id, status)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_wine_products_cellar_barcode ON wine_products(cellar_id, barcode)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_wine_vintages_product_vintage ON wine_vintages(product_id, vintage_label)`,
+  `CREATE INDEX IF NOT EXISTS idx_wine_vintages_drink_end ON wine_vintages(drink_end)`,
+  `CREATE INDEX IF NOT EXISTS idx_bottles_cellar_status_vintage ON bottles(cellar_id, status, vintage_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_consumptions_cellar_date ON consumptions(cellar_id, consumed_at)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_cellar_name ON tags(cellar_id, name COLLATE NOCASE)`,
+];
+
+let schemaPromise: Promise<void> | null = null;
+
+export function getD1(): D1Database {
+  if (!env.DB) throw new Error("Databasebindingen DB er ikke tilgjengelig.");
+  return env.DB;
+}
+
+export async function ensureSchema(): Promise<D1Database> {
+  const database = getD1();
+  schemaPromise ??= (async () => {
+    await database.batch(SCHEMA_STATEMENTS.map((statement) => database.prepare(statement)));
+    await database.prepare("PRAGMA optimize").run();
+  })().catch((error) => {
+    schemaPromise = null;
+    throw error;
+  });
+  await schemaPromise;
+  return database;
+}
+
+export async function seedDemoCellar(database: D1Database, userId: string): Promise<void> {
+  const cellarId = "demo-cellar";
+  const exists = await database
+    .prepare("SELECT 1 AS found FROM memberships WHERE user_id = ? LIMIT 1")
+    .bind(userId)
+    .first();
+  if (exists) {
+    await database.batch([
+      database.prepare("UPDATE wine_products SET barcode = '7090057530011' WHERE id = 'demo-product-1'"),
+      database.prepare("UPDATE wine_products SET barcode = '7090057530028' WHERE id = 'demo-product-2'"),
+      database.prepare("UPDATE wine_products SET barcode = '7090057530035' WHERE id = 'demo-product-3'"),
+      database.prepare("UPDATE wine_products SET barcode = '7090057530042' WHERE id = 'demo-product-4'"),
+    ]);
+    return;
+  }
+
+  const products = [
+    ["demo-product-1", "7090057530011", "Fjellro Pinot Noir", "Fjellro Vin", "red", "Frankrike", "Bourgogne", '["Pinot Noir"]'],
+    ["demo-product-2", "7090057530028", "Solhelling Riesling", "Weingut Sonnenhang", "white", "Tyskland", "Mosel", '["Riesling"]'],
+    ["demo-product-3", "7090057530035", "Kystbris Crémant", "Maison de la Côte", "sparkling", "Frankrike", "Loire", '["Chenin Blanc","Chardonnay"]'],
+    ["demo-product-4", "7090057530042", "Casa Luna Tempranillo", "Bodega Casa Luna", "red", "Spania", "Rioja", '["Tempranillo"]'],
+  ] as const;
+  const vintages = [
+    ["demo-vintage-1", "demo-product-1", "2020", "2024-01", "2027-12", "medium", "Pinot Noir fra Bourgogne gir et moderat lagringsestimat."],
+    ["demo-vintage-2", "demo-product-2", "2021", "2023-01", "2028-12", "medium", "Riesling fra Mosel kan ofte utvikle seg fint over flere år."],
+    ["demo-vintage-3", "demo-product-3", "NV", null, null, "low", "NV uten tappedato gir for lite grunnlag for et estimat."],
+    ["demo-vintage-4", "demo-product-4", "2017", "2021-01", "2025-12", "medium", "Rioja og Tempranillo gir et forsiktig, lengre estimat."],
+  ] as const;
+
+  const statements: D1PreparedStatement[] = [
+    database.prepare("INSERT OR IGNORE INTO cellars (id, name, created_by) VALUES (?, ?, ?)").bind(cellarId, "Hjemme hos Berg", userId),
+    database.prepare("INSERT OR IGNORE INTO memberships (cellar_id, user_id) VALUES (?, ?)").bind(cellarId, userId),
+  ];
+
+  for (const product of products) {
+    statements.push(
+      database.prepare(`INSERT OR IGNORE INTO wine_products
+        (id, cellar_id, barcode, name, producer, wine_type, country, region, grapes_json, data_source)
+        VALUES (?, 'demo-cellar', ?, ?, ?, ?, ?, ?, ?, 'local_sample')`).bind(...product),
+    );
+  }
+  for (const vintage of vintages) {
+    statements.push(
+      database.prepare(`INSERT OR IGNORE INTO wine_vintages
+        (id, product_id, vintage_label, drink_start, drink_end, drink_source, drink_confidence, drink_explanation)
+        VALUES (?, ?, ?, ?, ?, 'estimate', ?, ?)`).bind(...vintage),
+    );
+  }
+
+  const bottleCounts = [3, 2, 1, 1];
+  bottleCounts.forEach((count, vintageIndex) => {
+    for (let index = 0; index < count; index += 1) {
+      statements.push(
+        database.prepare("INSERT OR IGNORE INTO bottles (id, cellar_id, vintage_id, added_by, added_at) VALUES (?, ?, ?, ?, datetime('now', ?))")
+          .bind(`demo-bottle-${vintageIndex + 1}-${index + 1}`, cellarId, `demo-vintage-${vintageIndex + 1}`, userId, `-${vintageIndex * 2 + index + 1} days`),
+      );
+    }
+  });
+
+  statements.push(
+    database.prepare("INSERT OR IGNORE INTO tags (id, cellar_id, name, color) VALUES ('demo-tag-1', ?, 'Må kjøpes igjen', 'sage')").bind(cellarId),
+    database.prepare("INSERT OR IGNORE INTO tags (id, cellar_id, name, color) VALUES ('demo-tag-2', ?, 'God til hvit fisk', 'gold')").bind(cellarId),
+    database.prepare("INSERT OR IGNORE INTO wine_tags (vintage_id, tag_id) VALUES ('demo-vintage-2', 'demo-tag-2')"),
+    database.prepare("INSERT OR IGNORE INTO wine_tags (vintage_id, tag_id) VALUES ('demo-vintage-1', 'demo-tag-1')"),
+  );
+
+  await database.batch(statements);
+}

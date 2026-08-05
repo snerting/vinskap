@@ -1,0 +1,892 @@
+"use client";
+
+import type { IScannerControls } from "@zxing/browser";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CalendarRange,
+  Camera,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleCheck,
+  Clock3,
+  Copy,
+  Grape,
+  Home,
+  Info,
+  Keyboard,
+  LoaderCircle,
+  MapPin,
+  Minus,
+  Moon,
+  PackageOpen,
+  PartyPopper,
+  Pencil,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  ScanLine,
+  Search,
+  Share2,
+  Sparkles,
+  Star,
+  Sun,
+  Tags,
+  Trash2,
+  UserRound,
+  UsersRound,
+  Utensils,
+  WifiOff,
+  Wine as WineIcon,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import Image from "next/image";
+import { compareDrinkPriority, getDrinkStatus, type DrinkStatus } from "@/lib/wine-logic";
+
+type Tab = "home" | "wines" | "scan" | "collections" | "profile";
+type InventoryTab = "available" | "consumed";
+type Theme = "light" | "dark";
+
+type AppUser = { id: string; email: string; displayName: string; isDemo: boolean };
+type Cellar = { id: string; name: string };
+type Member = { id: string; email: string; displayName: string; joinedAt: string };
+type Tag = { id: string; name: string; color: string; wineCount: number };
+
+type Wine = {
+  vintageId: string;
+  productId: string;
+  barcode: string;
+  name: string;
+  producer: string | null;
+  wineType: string;
+  country: string | null;
+  region: string | null;
+  grapes: string[];
+  imageUrl: string | null;
+  dataSource: string;
+  sourceUrl: string | null;
+  vintage: string;
+  drinkStart: string | null;
+  drinkEnd: string | null;
+  drinkSource: string;
+  drinkConfidence: string;
+  drinkExplanation: string | null;
+  drinkWindowManual: boolean;
+  availableCount: number;
+  consumedCount: number;
+  totalCount: number;
+  latestAdded: string;
+  tagIds: string[];
+};
+
+type Consumption = {
+  id: string;
+  bottleId: string;
+  consumedAt: string;
+  rating: number | null;
+  note: string | null;
+  foodTags: string[];
+  occasionTags: string[];
+  consumedBy: string;
+  vintageId: string;
+  vintage: string;
+  productId: string;
+  name: string;
+  producer: string | null;
+  wineType: string;
+  imageUrl: string | null;
+};
+
+type AppData = {
+  user: AppUser;
+  cellar: Cellar | null;
+  cellars: Cellar[];
+  members: Member[];
+  wines: Wine[];
+  consumed: Consumption[];
+  tags: Tag[];
+  stats: { available: number; consumed: number };
+  syncedAt?: string;
+};
+
+type KnownLookup = {
+  kind: "known";
+  product: Omit<Wine, "vintageId" | "vintage" | "drinkStart" | "drinkEnd" | "drinkSource" | "drinkConfidence" | "drinkExplanation" | "drinkWindowManual" | "availableCount" | "consumedCount" | "totalCount" | "latestAdded" | "tagIds">;
+  vintages: Array<{ vintageId: string; vintage: string; drinkStart: string | null; drinkEnd: string | null; availableCount: number }>;
+};
+
+type ProductSuggestion = {
+  barcode: string;
+  name: string;
+  producer: string;
+  wineType: string;
+  country: string;
+  region: string;
+  grapes: string[];
+  imageUrl: string | null;
+  source: string;
+  sourceLabel: string;
+  sourceUrl: string | null;
+  external: boolean;
+};
+
+type SuggestionLookup = {
+  kind: "suggestion";
+  lookup:
+    | { kind: "found"; product: ProductSuggestion }
+    | { kind: "not_found" | "unavailable"; message: string; retryAfter?: number };
+  cached: boolean;
+};
+
+const statusCopy: Record<DrinkStatus, { label: string; short: string }> = {
+  overdue: { label: "Over anbefalt periode", short: "Bør drikkes" },
+  soon: { label: "Drikk snart", short: "Drikk snart" },
+  ready: { label: "Klar til å drikkes", short: "Klar nå" },
+  hold: { label: "Kan lagres", short: "Kan lagres" },
+  unknown: { label: "Ukjent drikkeperiode", short: "Ukjent" },
+};
+
+const wineTypeCopy: Record<string, string> = {
+  red: "Rødvin",
+  white: "Hvitvin",
+  rose: "Rosévin",
+  sparkling: "Musserende",
+  dessert: "Dessertvin",
+  fortified: "Sterkvin",
+  other: "Annen vin",
+};
+
+function displayDate(value: string | null | undefined): string {
+  if (!value) return "—";
+  const date = new Date(value.endsWith("Z") || value.includes("+") ? value : `${value.replace(" ", "T")}Z`);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat("nb-NO", { day: "numeric", month: "short", year: "numeric" }).format(date);
+}
+
+function drinkWindow(wine: Pick<Wine, "drinkStart" | "drinkEnd">): string {
+  if (!wine.drinkStart || !wine.drinkEnd) return "Ikke beregnet";
+  return `${wine.drinkStart.slice(0, 4)}–${wine.drinkEnd.slice(0, 4)}`;
+}
+
+function firstName(name: string): string {
+  return name.trim().split(/\s+/)[0] || "vinvenn";
+}
+
+function greeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 10) return "God morgen";
+  if (hour < 17) return "God dag";
+  return "God kveld";
+}
+
+async function parseResponse<T>(response: Response): Promise<T> {
+  const payload = (await response.json().catch(() => ({}))) as T & { error?: string };
+  if (!response.ok) throw new Error(payload.error || "Noe gikk galt. Prøv igjen.");
+  return payload;
+}
+
+function Modal({ title, onClose, children, className = "" }: { title: string; onClose: () => void; children: ReactNode; className?: string }) {
+  useEffect(() => {
+    const handleKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
+    document.addEventListener("keydown", handleKey);
+    return () => document.removeEventListener("keydown", handleKey);
+  }, [onClose]);
+
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <section className={`modal-card ${className}`} role="dialog" aria-modal="true" aria-label={title}>
+        <header className="modal-header">
+          <h2>{title}</h2>
+          <button className="icon-button" type="button" onClick={onClose} aria-label="Lukk">
+            <X aria-hidden="true" />
+          </button>
+        </header>
+        {children}
+      </section>
+    </div>
+  );
+}
+
+function WineArtwork({ wine, size = "medium" }: { wine: Pick<Wine, "name" | "imageUrl" | "wineType">; size?: "small" | "medium" | "large" }) {
+  return (
+    <div className={`wine-art wine-art--${size} wine-art--${wine.wineType}`}>
+      {wine.imageUrl ? <Image src={wine.imageUrl} alt="" width={120} height={180} unoptimized /> : <WineIcon aria-hidden="true" />}
+    </div>
+  );
+}
+
+function StatusPill({ wine }: { wine: Pick<Wine, "drinkStart" | "drinkEnd"> }) {
+  const status = getDrinkStatus(wine.drinkStart, wine.drinkEnd);
+  return <span className={`status-pill status-pill--${status}`}>{statusCopy[status].short}</span>;
+}
+
+function EmptyState({ icon, title, text, action }: { icon: ReactNode; title: string; text: string; action?: ReactNode }) {
+  return (
+    <div className="empty-state">
+      <div className="empty-icon">{icon}</div>
+      <h3>{title}</h3>
+      <p>{text}</p>
+      {action}
+    </div>
+  );
+}
+
+function WineCard({ wine, onOpen, onDrink }: { wine: Wine; onOpen: () => void; onDrink: () => void }) {
+  return (
+    <article className="wine-card">
+      <button className="wine-card__main" type="button" onClick={onOpen} aria-label={`Se ${wine.name} ${wine.vintage}`}>
+        <WineArtwork wine={wine} />
+        <span className="wine-card__copy">
+          <span className="eyebrow">{wineTypeCopy[wine.wineType] ?? "Vin"} · {wine.vintage}</span>
+          <strong>{wine.name}</strong>
+          <span>{wine.producer || wine.region || wine.country || "Produsent ikke oppgitt"}</span>
+          <span className="wine-card__meta"><StatusPill wine={wine} /><span>{drinkWindow(wine)}</span></span>
+        </span>
+        <span className="bottle-count" aria-label={`${wine.availableCount} flasker`}><b>{wine.availableCount}</b><small>fl.</small></span>
+      </button>
+      <div className="wine-card__actions">
+        <button type="button" className="text-button" onClick={onOpen}>Detaljer</button>
+        <button type="button" className="secondary-button secondary-button--compact" onClick={onDrink} disabled={wine.availableCount < 1}>
+          <WineIcon aria-hidden="true" /> Drikk én
+        </button>
+      </div>
+    </article>
+  );
+}
+
+export default function VinskapetApp() {
+  const [data, setData] = useState<AppData | null>(null);
+  const [tab, setTab] = useState<Tab>("home");
+  const [inventoryTab, setInventoryTab] = useState<InventoryTab>("available");
+  const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [offline, setOffline] = useState(() => typeof navigator !== "undefined" && !navigator.onLine);
+  const [theme, setTheme] = useState<Theme>(() => {
+    if (typeof window === "undefined") return "light";
+    const savedTheme = window.localStorage.getItem("vinskapet-theme");
+    if (savedTheme === "dark" || savedTheme === "light") return savedTheme;
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  });
+  const [detailWine, setDetailWine] = useState<Wine | null>(null);
+  const [ratingItem, setRatingItem] = useState<Consumption | null>(null);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [toast, setToast] = useState<{ message: string; undoId?: string } | null>(null);
+
+  const load = useCallback(async (quiet = false) => {
+    if (quiet) setSyncing(true); else setLoading(true);
+    try {
+      const next = await parseResponse<AppData>(await fetch("/api/bootstrap", { cache: "no-store" }));
+      setData(next);
+      setError(null);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Kunne ikke hente vinskapet.");
+    } finally {
+      setLoading(false);
+      setSyncing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#141014" : "#6e1738");
+  }, [theme]);
+
+  const chooseTheme = useCallback((nextTheme: Theme) => {
+    setTheme(nextTheme);
+    window.localStorage.setItem("vinskapet-theme", nextTheme);
+  }, []);
+
+  useEffect(() => {
+    queueMicrotask(() => void load());
+    const updateNetwork = () => setOffline(!navigator.onLine);
+    window.addEventListener("online", updateNetwork);
+    window.addEventListener("offline", updateNetwork);
+    const onVisible = () => document.visibilityState === "visible" && void load(true);
+    document.addEventListener("visibilitychange", onVisible);
+    const interval = window.setInterval(() => document.visibilityState === "visible" && void load(true), 30_000);
+    if ("serviceWorker" in navigator && process.env.NODE_ENV === "production") {
+      void navigator.serviceWorker.register("/sw.js");
+    }
+    return () => {
+      window.removeEventListener("online", updateNetwork);
+      window.removeEventListener("offline", updateNetwork);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.clearInterval(interval);
+    };
+  }, [load]);
+
+  useEffect(() => {
+    if (!data) return;
+    const params = new URLSearchParams(window.location.search);
+    const invite = params.get("invite");
+    if (!invite) return;
+    void (async () => {
+      try {
+        await parseResponse(await fetch("/api/actions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "acceptInvite", token: invite }),
+        }));
+        window.history.replaceState({}, "", "/");
+        setToast({ message: "Du er nå med i det delte vinskapet." });
+        await load();
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : "Invitasjonen kunne ikke brukes.");
+      }
+    })();
+  }, [data, load]);
+
+  const action = useCallback(async <T,>(payload: Record<string, unknown>): Promise<T> => {
+    if (offline) throw new Error("Du er frakoblet. Koble til nett og prøv igjen.");
+    return parseResponse<T>(await fetch("/api/actions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...payload, cellarId: data?.cellar?.id }),
+    }));
+  }, [data?.cellar?.id, offline]);
+
+  const drinkWine = useCallback(async (wine: Wine) => {
+    try {
+      const result = await action<{ consumptionId: string; bottleId: string }>({ action: "drinkOne", vintageId: wine.vintageId });
+      const consumed: Consumption = {
+        id: result.consumptionId,
+        bottleId: result.bottleId,
+        consumedAt: new Date().toISOString(),
+        rating: null,
+        note: null,
+        foodTags: [],
+        occasionTags: [],
+        consumedBy: data?.user.displayName ?? "Deg",
+        vintageId: wine.vintageId,
+        vintage: wine.vintage,
+        productId: wine.productId,
+        name: wine.name,
+        producer: wine.producer,
+        wineType: wine.wineType,
+        imageUrl: wine.imageUrl,
+      };
+      setScannerOpen(false);
+      setDetailWine(null);
+      setRatingItem(consumed);
+      setToast({ message: `${wine.name} er registrert som drukket.`, undoId: result.consumptionId });
+      await load(true);
+    } catch (caught) {
+      setToast({ message: caught instanceof Error ? caught.message : "Flasken kunne ikke registreres." });
+      await load(true);
+    }
+  }, [action, data, load]);
+
+  const undo = useCallback(async (consumptionId: string) => {
+    try {
+      await action({ action: "undoConsumption", consumptionId });
+      setRatingItem(null);
+      setToast({ message: "Flasken er tilbake på lager." });
+      await load(true);
+    } catch (caught) {
+      setToast({ message: caught instanceof Error ? caught.message : "Kunne ikke angre." });
+    }
+  }, [action, load]);
+
+  if (loading && !data) {
+    return (
+      <main className="loading-screen" role="status" aria-live="polite">
+        <div className="brand-mark"><WineIcon aria-hidden="true" /></div>
+        <p>Åpner vinskapet</p>
+        <span className="loading-bar"><i /></span>
+      </main>
+    );
+  }
+
+  if (!data) {
+    const unauthenticated = error === "Du må logge inn.";
+    return (
+      <main className="welcome-screen">
+        <div className="welcome-card">
+          <div className="brand-lockup"><span className="brand-mark"><WineIcon aria-hidden="true" /></span><b>Vinskapet</b></div>
+          <span className="welcome-kicker">Din private vinsamling</span>
+          <h1>{unauthenticated ? "Logg inn for å åpne vinskapet" : "Vi fikk ikke åpnet vinskapet"}</h1>
+          <p>{unauthenticated ? "Bruk sikker innlogging for å holde husstandens viner private og synkroniserte." : error}</p>
+          {unauthenticated ? (
+            <a className="primary-button" href="/signin-with-chatgpt?return_to=%2F">Logg inn sikkert</a>
+          ) : (
+            <button className="primary-button" type="button" onClick={() => void load()}><RefreshCw aria-hidden="true" /> Prøv igjen</button>
+          )}
+        </div>
+      </main>
+    );
+  }
+
+  if (!data.cellar) {
+    return <CreateCellar user={data.user} action={action} onDone={() => void load()} />;
+  }
+
+  const openScanner = () => setScannerOpen(true);
+  const navItems: Array<{ id: Tab; label: string; icon: ReactNode }> = [
+    { id: "home", label: "Hjem", icon: <Home aria-hidden="true" /> },
+    { id: "wines", label: "Viner", icon: <WineIcon aria-hidden="true" /> },
+    { id: "scan", label: "Skann", icon: <ScanLine aria-hidden="true" /> },
+    { id: "collections", label: "Samlinger", icon: <Tags aria-hidden="true" /> },
+    { id: "profile", label: "Profil", icon: <UserRound aria-hidden="true" /> },
+  ];
+
+  const selectTab = (next: Tab) => {
+    if (next === "scan") openScanner(); else setTab(next);
+  };
+
+  return (
+    <div className="app-shell">
+      <a className="skip-link" href="#main-content">Hopp til innhold</a>
+      <aside className="desktop-sidebar" aria-label="Hovednavigasjon">
+        <div className="brand-lockup"><span className="brand-mark"><WineIcon aria-hidden="true" /></span><b>Vinskapet</b></div>
+        <p className="cellar-label">{data.cellar.name}</p>
+        <nav aria-label="Hovedmeny">
+          {navItems.map((item) => (
+            <button key={item.id} type="button" className={tab === item.id ? "active" : ""} onClick={() => selectTab(item.id)}>
+              {item.icon}<span>{item.label}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-footer">
+          <span className="avatar">{data.user.displayName.slice(0, 1).toUpperCase()}</span>
+          <span><b>{data.user.displayName}</b><small>{data.user.email}</small></span>
+        </div>
+      </aside>
+
+      <div className="app-column">
+        {offline && <div className="offline-banner" role="status"><WifiOff aria-hidden="true" /> Du er frakoblet. Innholdet kan være utdatert.</div>}
+        <header className="mobile-topbar">
+          <div className="brand-lockup"><span className="brand-mark"><WineIcon aria-hidden="true" /></span><b>Vinskapet</b></div>
+          <div className="topbar-actions">
+            <button className="icon-button" type="button" onClick={() => chooseTheme(theme === "light" ? "dark" : "light")} aria-label={theme === "light" ? "Bruk mørkt tema" : "Bruk lyst tema"}>
+              {theme === "light" ? <Moon aria-hidden="true" /> : <Sun aria-hidden="true" />}
+            </button>
+            <button className="icon-button" type="button" onClick={() => void load(true)} aria-label="Oppdater vinskapet">
+              <RefreshCw className={syncing ? "spin" : ""} aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+
+        <main id="main-content" className="main-content">
+          {tab === "home" && <HomeScreen data={data} onScan={openScanner} onOpen={setDetailWine} onDrink={drinkWine} />}
+          {tab === "wines" && (
+            <InventoryScreen
+              data={data}
+              inventoryTab={inventoryTab}
+              setInventoryTab={setInventoryTab}
+              onOpen={setDetailWine}
+              onDrink={drinkWine}
+              onRate={setRatingItem}
+              onScan={openScanner}
+            />
+          )}
+          {tab === "collections" && <CollectionsScreen data={data} action={action} refresh={load} onOpen={setDetailWine} />}
+          {tab === "profile" && <ProfileScreen data={data} action={action} theme={theme} setTheme={chooseTheme} />}
+        </main>
+
+        <nav className="mobile-nav" aria-label="Hovednavigasjon">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`${tab === item.id ? "active" : ""} ${item.id === "scan" ? "scan-nav" : ""}`}
+              onClick={() => selectTab(item.id)}
+              aria-current={tab === item.id ? "page" : undefined}
+            >
+              <span>{item.icon}</span><small>{item.label}</small>
+            </button>
+          ))}
+        </nav>
+      </div>
+
+      {detailWine && (
+        <WineDetail
+          wine={data.wines.find((wine) => wine.vintageId === detailWine.vintageId) ?? detailWine}
+          tags={data.tags}
+          action={action}
+          refresh={load}
+          onClose={() => setDetailWine(null)}
+          onDrink={drinkWine}
+        />
+      )}
+      {ratingItem && <RatingDialog item={ratingItem} action={action} refresh={load} onClose={() => setRatingItem(null)} />}
+      {scannerOpen && (
+        <ScanDialog
+          cellarId={data.cellar.id}
+          wines={data.wines}
+          action={action}
+          refresh={load}
+          onClose={() => setScannerOpen(false)}
+          onOpenWine={(wine) => { setScannerOpen(false); setDetailWine(wine); }}
+          onDrink={drinkWine}
+        />
+      )}
+      {toast && (
+        <div className="toast" role="status">
+          <CircleCheck aria-hidden="true" /><span>{toast.message}</span>
+          {toast.undoId && <button type="button" onClick={() => void undo(toast.undoId!)}><RotateCcw aria-hidden="true" /> Angre</button>}
+          <button className="toast-close" type="button" aria-label="Lukk melding" onClick={() => setToast(null)}><X aria-hidden="true" /></button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CreateCellar({ user, action, onDone }: { user: AppUser; action: <T>(payload: Record<string, unknown>) => Promise<T>; onDone: () => void }) {
+  const [name, setName] = useState(`${firstName(user.displayName)}s vinskap`);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true); setError(null);
+    try { await action({ action: "createCellar", name }); onDone(); }
+    catch (caught) { setError(caught instanceof Error ? caught.message : "Kunne ikke opprette vinskapet."); }
+    finally { setBusy(false); }
+  };
+  return (
+    <main className="welcome-screen">
+      <form className="welcome-card" onSubmit={submit}>
+        <div className="brand-lockup"><span className="brand-mark"><WineIcon aria-hidden="true" /></span><b>Vinskapet</b></div>
+        <span className="welcome-kicker">Velkommen, {firstName(user.displayName)}</span>
+        <h1>Gi husstandens vinskap et navn</h1>
+        <p>Du kan invitere de andre hjemme så snart skapet er opprettet.</p>
+        <label>Navn på vinskapet<input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} /></label>
+        {error && <p className="form-error"><AlertTriangle aria-hidden="true" />{error}</p>}
+        <button className="primary-button" disabled={busy || !name.trim()}>{busy ? <LoaderCircle className="spin" /> : <ChevronRight />} Opprett vinskap</button>
+      </form>
+    </main>
+  );
+}
+
+function HomeScreen({ data, onScan, onOpen, onDrink }: { data: AppData; onScan: () => void; onOpen: (wine: Wine) => void; onDrink: (wine: Wine) => void }) {
+  const available = data.wines.filter((wine) => wine.availableCount > 0).sort(compareDrinkPriority);
+  const overdue = available.filter((wine) => getDrinkStatus(wine.drinkStart, wine.drinkEnd) === "overdue");
+  const soon = available.filter((wine) => getDrinkStatus(wine.drinkStart, wine.drinkEnd) === "soon");
+  const ready = available.filter((wine) => getDrinkStatus(wine.drinkStart, wine.drinkEnd) === "ready");
+  const focus = [...overdue, ...soon, ...ready].slice(0, 4);
+  const recent = [...available].sort((a, b) => b.latestAdded.localeCompare(a.latestAdded)).slice(0, 4);
+
+  return (
+    <div className="page home-page">
+      <section className="home-hero">
+        <div>
+          <span className="eyebrow">{data.cellar?.name}</span>
+          <h1>{greeting()}, {firstName(data.user.displayName)}</h1>
+          <p>{focus.length ? `${focus.length} ${focus.length === 1 ? "vin fortjener" : "viner fortjener"} oppmerksomheten din nå.` : "Vinskapet er i fin balanse akkurat nå."}</p>
+        </div>
+        <button className="hero-scan-button" type="button" onClick={onScan}>
+          <span><ScanLine aria-hidden="true" /></span><b>Skann flaske</b><small>Legg til eller drikk</small>
+        </button>
+      </section>
+
+      <section className="stat-grid" aria-label="Oversikt">
+        <div className="stat-card stat-card--primary"><WineIcon aria-hidden="true" /><span><b>{data.stats.available}</b><small>flasker totalt</small></span></div>
+        <div className="stat-card"><AlertTriangle aria-hidden="true" /><span><b>{overdue.length}</b><small>bør drikkes</small></span></div>
+        <div className="stat-card"><Clock3 aria-hidden="true" /><span><b>{soon.length}</b><small>drikk snart</small></span></div>
+        <div className="stat-card"><Sparkles aria-hidden="true" /><span><b>{ready.length}</b><small>klare nå</small></span></div>
+      </section>
+
+      <section className="content-section">
+        <div className="section-heading"><div><span className="eyebrow">Din neste flaske</span><h2>Verdt å åpne nå</h2></div></div>
+        {focus.length ? (
+          <div className="priority-grid">
+            {focus.map((wine, index) => (
+              <article className={`priority-card priority-card--${getDrinkStatus(wine.drinkStart, wine.drinkEnd)}`} key={wine.vintageId}>
+                {index === 0 && <span className="recommendation"><Sparkles aria-hidden="true" /> Førstevalg</span>}
+                <WineArtwork wine={wine} size="large" />
+                <div className="priority-card__copy">
+                  <StatusPill wine={wine} />
+                  <span className="eyebrow">{wine.vintage} · {wine.region || wine.country || wineTypeCopy[wine.wineType]}</span>
+                  <h3>{wine.name}</h3>
+                  <p>{wine.producer || "Produsent ikke oppgitt"}</p>
+                  <div className="priority-card__footer"><span><CalendarRange aria-hidden="true" /> {drinkWindow(wine)}</span><b>{wine.availableCount} fl.</b></div>
+                  <div className="button-row"><button className="secondary-button" onClick={() => onOpen(wine)}>Se detaljer</button><button className="primary-button" onClick={() => onDrink(wine)}>Drikk én</button></div>
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <EmptyState icon={<WineIcon />} title="Ingen flasker krever oppmerksomhet" text="Skann en flaske for å få en personlig prioritert oversikt." action={<button className="primary-button" onClick={onScan}><ScanLine /> Skann første flaske</button>} />
+        )}
+      </section>
+
+      <section className="content-section">
+        <div className="section-heading"><div><span className="eyebrow">Sist i hyllen</span><h2>Nylig lagt til</h2></div></div>
+        <div className="recent-row">
+          {recent.map((wine) => (
+            <button className="recent-card" key={wine.vintageId} onClick={() => onOpen(wine)}>
+              <WineArtwork wine={wine} /><span><b>{wine.name}</b><small>{wine.vintage} · {wine.availableCount} fl.</small></span><ChevronRight aria-hidden="true" />
+            </button>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function InventoryScreen({ data, inventoryTab, setInventoryTab, onOpen, onDrink, onRate, onScan }: {
+  data: AppData; inventoryTab: InventoryTab; setInventoryTab: (tab: InventoryTab) => void; onOpen: (wine: Wine) => void;
+  onDrink: (wine: Wine) => void; onRate: (item: Consumption) => void; onScan: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("all");
+  const [type, setType] = useState("all");
+  const [tag, setTag] = useState("all");
+  const [sort, setSort] = useState("drinkEnd");
+  const filtered = useMemo(() => {
+    const normalized = query.toLowerCase();
+    return data.wines
+      .filter((wine) => wine.availableCount > 0)
+      .filter((wine) => !normalized || `${wine.name} ${wine.producer ?? ""}`.toLowerCase().includes(normalized))
+      .filter((wine) => type === "all" || wine.wineType === type)
+      .filter((wine) => tag === "all" || wine.tagIds.includes(tag))
+      .filter((wine) => status === "all" || getDrinkStatus(wine.drinkStart, wine.drinkEnd) === status)
+      .sort((a, b) => {
+        if (sort === "name") return a.name.localeCompare(b.name, "nb");
+        if (sort === "vintage") return b.vintage.localeCompare(a.vintage);
+        if (sort === "recent") return b.latestAdded.localeCompare(a.latestAdded);
+        return (a.drinkEnd ?? "9999-12").localeCompare(b.drinkEnd ?? "9999-12");
+      });
+  }, [data.wines, query, sort, status, tag, type]);
+  const consumed = data.consumed.filter((item) => !query || `${item.name} ${item.producer ?? ""}`.toLowerCase().includes(query.toLowerCase()));
+
+  return (
+    <div className="page inventory-page">
+      <header className="page-heading"><div><span className="eyebrow">{data.cellar?.name}</span><h1>Viner</h1><p>Finn det du har – og det du likte.</p></div><button className="primary-button desktop-only" onClick={onScan}><ScanLine /> Skann flaske</button></header>
+      <div className="segmented" role="tablist" aria-label="Vinoversikt">
+        <button role="tab" aria-selected={inventoryTab === "available"} className={inventoryTab === "available" ? "active" : ""} onClick={() => setInventoryTab("available")}>På lager <span>{data.stats.available}</span></button>
+        <button role="tab" aria-selected={inventoryTab === "consumed"} className={inventoryTab === "consumed" ? "active" : ""} onClick={() => setInventoryTab("consumed")}>Drukket <span>{data.stats.consumed}</span></button>
+      </div>
+      <div className="search-field"><Search aria-hidden="true" /><input type="search" placeholder="Søk etter vin eller produsent" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Søk etter vin eller produsent" /></div>
+
+      {inventoryTab === "available" ? (
+        <>
+          <div className="filter-row">
+            <label>Status<select value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">Alle statuser</option>{Object.entries(statusCopy).map(([value, copy]) => <option key={value} value={value}>{copy.label}</option>)}</select><ChevronDown /></label>
+            <label>Type<select value={type} onChange={(event) => setType(event.target.value)}><option value="all">Alle typer</option>{Object.entries(wineTypeCopy).map(([value, copy]) => <option key={value} value={value}>{copy}</option>)}</select><ChevronDown /></label>
+            <label>Samling<select value={tag} onChange={(event) => setTag(event.target.value)}><option value="all">Alle samlinger</option>{data.tags.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><ChevronDown /></label>
+            <label>Sorter<select value={sort} onChange={(event) => setSort(event.target.value)}><option value="drinkEnd">Siste drikkeår</option><option value="name">Navn</option><option value="vintage">Årgang</option><option value="recent">Nylig registrert</option></select><ChevronDown /></label>
+          </div>
+          <p className="result-count">{filtered.length} {filtered.length === 1 ? "vin" : "viner"}</p>
+          {filtered.length ? <div className="wine-list">{filtered.map((wine) => <WineCard key={wine.vintageId} wine={wine} onOpen={() => onOpen(wine)} onDrink={() => onDrink(wine)} />)}</div> : <EmptyState icon={<PackageOpen />} title="Ingen viner passer filtrene" text="Juster søket eller nullstill filtrene." action={<button className="secondary-button" onClick={() => { setQuery(""); setStatus("all"); setType("all"); setTag("all"); }}>Nullstill filtre</button>} />}
+        </>
+      ) : (
+        <>
+          <div className="history-hint"><Info aria-hidden="true" /><span><b>{consumed.filter((item) => !item.rating).length} uvurderte viner</b><small>Legg til en vurdering når det passer.</small></span></div>
+          {consumed.length ? <div className="history-list">{consumed.map((item) => (
+            <button className="history-card" key={item.id} onClick={() => onRate(item)}>
+              <WineArtwork wine={{ ...item, name: item.name }} size="small" />
+              <span className="history-card__copy"><small>{displayDate(item.consumedAt)} · {item.consumedBy}</small><b>{item.name}</b><span>{item.vintage} · {item.producer || wineTypeCopy[item.wineType]}</span></span>
+              <span className="history-rating">{item.rating ? <>{Array.from({ length: 5 }, (_, index) => <Star key={index} className={index < item.rating! ? "filled" : ""} />)}</> : <em>Vurder</em>}</span>
+              <ChevronRight aria-hidden="true" />
+            </button>
+          ))}</div> : <EmptyState icon={<WineIcon />} title="Ingen drukne viner ennå" text="Når dere åpner en flaske, blir historikken samlet her." />}
+        </>
+      )}
+    </div>
+  );
+}
+
+function CollectionsScreen({ data, action, refresh, onOpen }: { data: AppData; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void>; onOpen: (wine: Wine) => void }) {
+  const [selected, setSelected] = useState<string | null>(data.tags[0]?.id ?? null);
+  const [newName, setNewName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const selectedTag = data.tags.find((tag) => tag.id === selected);
+  const wines = data.wines.filter((wine) => selected && wine.tagIds.includes(selected));
+
+  const create = async (event: FormEvent) => {
+    event.preventDefault(); if (!newName.trim()) return; setBusy(true);
+    try { const result = await action<{ tagId: string }>({ action: "createTag", name: newName }); setSelected(result.tagId); setNewName(""); await refresh(true); }
+    finally { setBusy(false); }
+  };
+  const rename = async () => {
+    if (!selectedTag) return;
+    const name = window.prompt("Nytt navn på samlingen", selectedTag.name)?.trim();
+    if (!name || name === selectedTag.name) return;
+    await action({ action: "renameTag", tagId: selectedTag.id, name }); await refresh(true);
+  };
+  const remove = async () => {
+    if (!selectedTag || !window.confirm(`Slette «${selectedTag.name}»? Vinene blir ikke slettet.`)) return;
+    await action({ action: "deleteTag", tagId: selectedTag.id }); setSelected(null); await refresh(true);
+  };
+
+  return (
+    <div className="page collections-page">
+      <header className="page-heading"><div><span className="eyebrow">Dine egne merkelapper</span><h1>Samlinger</h1><p>Samle viner på den måten som gir mening for dere.</p></div></header>
+      <form className="new-collection" onSubmit={create}><label htmlFor="new-collection">Ny samling</label><div><input id="new-collection" value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="F.eks. Må kjøpes igjen" maxLength={60} /><button className="primary-button" disabled={busy || !newName.trim()}><Plus /> Opprett</button></div></form>
+      <div className="collections-layout">
+        <aside className="collection-list" aria-label="Samlinger">
+          {data.tags.map((tag) => <button key={tag.id} className={selected === tag.id ? "active" : ""} onClick={() => setSelected(tag.id)}><span className={`tag-dot tag-dot--${tag.color}`} /><span><b>{tag.name}</b><small>{tag.wineCount} {tag.wineCount === 1 ? "vin" : "viner"}</small></span><ChevronRight /></button>)}
+        </aside>
+        <section className="collection-content">
+          {selectedTag ? <>
+            <div className="section-heading"><div><span className="eyebrow">Samling</span><h2>{selectedTag.name}</h2></div><div className="icon-actions"><button className="icon-button" onClick={rename} aria-label="Endre navn"><Pencil /></button><button className="icon-button danger" onClick={remove} aria-label="Slett samling"><Trash2 /></button></div></div>
+            {wines.length ? <div className="collection-wines">{wines.map((wine) => <button key={wine.vintageId} className="collection-wine" onClick={() => onOpen(wine)}><WineArtwork wine={wine} /><span><b>{wine.name}</b><small>{wine.vintage} · {wine.availableCount} på lager</small></span><ChevronRight /></button>)}</div> : <EmptyState icon={<Tags />} title="Samlingen er tom" text="Åpne en vin og legg den til i denne samlingen." />}
+          </> : <EmptyState icon={<Tags />} title="Lag din første samling" text="Bruk merkelapper som «Må kjøpes igjen» eller «God til hvit fisk»." />}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function ProfileScreen({ data, action, theme, setTheme }: { data: AppData; action: <T>(payload: Record<string, unknown>) => Promise<T>; theme: Theme; setTheme: (theme: Theme) => void }) {
+  const [email, setEmail] = useState("");
+  const [inviteLink, setInviteLink] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const createInvite = async (event: FormEvent) => {
+    event.preventDefault(); setBusy(true);
+    try {
+      const result = await action<{ token: string }>({ action: "invite", email });
+      setInviteLink(`${window.location.origin}/?invite=${result.token}`);
+    } finally { setBusy(false); }
+  };
+  const copy = async () => { if (!inviteLink) return; await navigator.clipboard.writeText(inviteLink); setCopied(true); window.setTimeout(() => setCopied(false), 1800); };
+  return (
+    <div className="page profile-page">
+      <header className="page-heading"><div><span className="eyebrow">Konto og deling</span><h1>Profil</h1><p>Administrer husstanden og den sikre tilgangen.</p></div></header>
+      <div className="profile-grid">
+        <section className="profile-card account-card"><span className="large-avatar">{data.user.displayName.slice(0, 1).toUpperCase()}</span><div><span className="eyebrow">Din konto</span><h2>{data.user.displayName}</h2><p>{data.user.email}</p>{data.user.isDemo && <span className="demo-badge">Lokal demonstrasjon</span>}</div><a className="secondary-button" href="/signout-with-chatgpt?return_to=%2F">Logg ut</a></section>
+        <section className="profile-card theme-card"><div className="card-title"><span>{theme === "dark" ? <Moon /> : <Sun />}</span><div><span className="eyebrow">Utseende</span><h2>Velg tema</h2></div></div><div className="theme-choice" role="group" aria-label="Velg lyst eller mørkt tema"><button type="button" className={theme === "light" ? "selected" : ""} aria-pressed={theme === "light"} onClick={() => setTheme("light")}><Sun /><span><b>Lyst</b><small>Rolig og luftig</small></span>{theme === "light" && <Check />}</button><button type="button" className={theme === "dark" ? "selected" : ""} aria-pressed={theme === "dark"} onClick={() => setTheme("dark")}><Moon /><span><b>Mørkt</b><small>Behagelig i dempet lys</small></span>{theme === "dark" && <Check />}</button></div></section>
+        <section className="profile-card"><div className="card-title"><span><UsersRound /></span><div><span className="eyebrow">Delt vinskap</span><h2>{data.cellar?.name}</h2></div></div><div className="member-list">{data.members.map((member) => <div key={member.id}><span className="avatar">{member.displayName.slice(0, 1).toUpperCase()}</span><span><b>{member.displayName}</b><small>{member.email}</small></span>{member.id === data.user.id && <em>Deg</em>}</div>)}</div></section>
+        <section className="profile-card invite-card"><div className="card-title"><span><Share2 /></span><div><span className="eyebrow">Inviter et medlem</span><h2>Del vinskapet</h2></div></div><p>Lenken er gyldig i syv dager og kan bare brukes av e-postadressen du oppgir.</p><form onSubmit={createInvite}><label>E-postadresse<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="navn@eksempel.no" required /></label><button className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Share2 />} Lag sikker invitasjon</button></form>{inviteLink && <div className="invite-link" role="status"><CircleCheck /><span><b>Invitasjonen er klar</b><small>Send lenken trygt til {email}.</small></span><button className="secondary-button" onClick={copy}>{copied ? <Check /> : <Copy />}{copied ? "Kopiert" : "Kopier"}</button></div>}</section>
+        <section className="profile-card data-card"><div className="card-title"><span><RefreshCw /></span><div><span className="eyebrow">Synkronisering</span><h2>Alt er oppdatert</h2></div></div><p>Endringer blir bekreftet i databasen før de vises som lagret, og hentes automatisk når appen er aktiv.</p><small>Sist oppdatert {data.syncedAt ? displayDate(data.syncedAt) : "nå"}</small></section>
+      </div>
+    </div>
+  );
+}
+
+function WineDetail({ wine, tags, action, refresh, onClose, onDrink }: { wine: Wine; tags: Tag[]; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void>; onClose: () => void; onDrink: (wine: Wine) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState({ name: wine.name, producer: wine.producer ?? "", wineType: wine.wineType, country: wine.country ?? "", region: wine.region ?? "", grapes: wine.grapes.join(", "), drinkStart: wine.drinkStart ?? "", drinkEnd: wine.drinkEnd ?? "" });
+  const save = async (event: FormEvent) => {
+    event.preventDefault(); setBusy(true);
+    try { await action({ action: "updateWine", vintageId: wine.vintageId, ...form, grapes: form.grapes }); await refresh(true); setEditing(false); }
+    finally { setBusy(false); }
+  };
+  const toggle = async (tagId: string) => { await action({ action: "toggleTag", vintageId: wine.vintageId, tagId }); await refresh(true); };
+  const add = async () => { setBusy(true); try { await action({ action: "addWine", ...wine, count: 1 }); await refresh(true); } finally { setBusy(false); } };
+  return (
+    <Modal title={`${wine.name} ${wine.vintage}`} onClose={onClose} className="wine-detail-modal">
+      <div className="detail-hero"><WineArtwork wine={wine} size="large" /><div><StatusPill wine={wine} /><span className="eyebrow">{wineTypeCopy[wine.wineType]} · {wine.vintage}</span><h3>{wine.name}</h3><p>{wine.producer || "Produsent ikke oppgitt"}</p><div className="detail-count"><b>{wine.availableCount}</b><span>flasker på lager</span></div></div></div>
+      {editing ? <form className="edit-form" onSubmit={save}><div className="form-grid"><label>Navn<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required /></label><label>Produsent<input value={form.producer} onChange={(event) => setForm({ ...form, producer: event.target.value })} /></label><label>Vintype<select value={form.wineType} onChange={(event) => setForm({ ...form, wineType: event.target.value })}>{Object.entries(wineTypeCopy).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Land<input value={form.country} onChange={(event) => setForm({ ...form, country: event.target.value })} /></label><label>Region<input value={form.region} onChange={(event) => setForm({ ...form, region: event.target.value })} /></label><label>Druer<input value={form.grapes} onChange={(event) => setForm({ ...form, grapes: event.target.value })} /></label><label>Drikk fra<input type="month" value={form.drinkStart} onChange={(event) => setForm({ ...form, drinkStart: event.target.value })} /></label><label>Drikk til<input type="month" value={form.drinkEnd} onChange={(event) => setForm({ ...form, drinkEnd: event.target.value })} /></label></div><div className="button-row"><button type="button" className="secondary-button" onClick={() => setEditing(false)}>Avbryt</button><button className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Check />} Lagre endringer</button></div></form> : <>
+        <div className="detail-facts"><div><CalendarRange /><span><small>Anbefalt periode</small><b>{drinkWindow(wine)}</b></span></div><div><MapPin /><span><small>Opprinnelse</small><b>{[wine.region, wine.country].filter(Boolean).join(", ") || "Ikke oppgitt"}</b></span></div><div><Grape /><span><small>Druer</small><b>{wine.grapes.join(", ") || "Ikke oppgitt"}</b></span></div></div>
+        <div className="source-note"><Info /><span><b>{wine.drinkSource === "manual" ? "Satt av dere" : wine.drinkSource === "external" ? "Ekstern drikkeperiode" : "Forsiktig estimat"} · {wine.drinkConfidence === "high" ? "høy" : wine.drinkConfidence === "medium" ? "middels" : "lav"} sikkerhet</b><small>{wine.drinkExplanation || "Det finnes ikke nok informasjon til å beregne en sikker periode."}</small></span></div>
+        <section className="detail-section"><div className="section-heading"><div><span className="eyebrow">Merkelapper</span><h3>Samlinger</h3></div></div><div className="tag-picker">{tags.length ? tags.map((tag) => <button key={tag.id} className={wine.tagIds.includes(tag.id) ? "selected" : ""} onClick={() => void toggle(tag.id)}>{wine.tagIds.includes(tag.id) && <Check />}{tag.name}</button>) : <p>Opprett samlinger under fanen Samlinger.</p>}</div></section>
+        <div className="detail-audit"><span>Strekkode <b>{wine.barcode.startsWith("MANUAL-") ? "Manuell registrering" : wine.barcode}</b></span><span>Produktdata <b>{wine.dataSource === "open_food_facts" ? "Open Food Facts" : wine.dataSource === "local_sample" ? "Lokale eksempeldata" : "Registrert av dere"}</b></span></div>
+        <div className="detail-actions"><button className="secondary-button" onClick={() => setEditing(true)}><Pencil /> Rediger</button><button className="secondary-button" onClick={() => void add()} disabled={busy}><Plus /> Legg til</button><button className="primary-button" onClick={() => void onDrink(wine)} disabled={!wine.availableCount}><WineIcon /> Drikk én</button></div>
+      </>}
+    </Modal>
+  );
+}
+
+function RatingDialog({ item, action, refresh, onClose }: { item: Consumption; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void>; onClose: () => void }) {
+  const [rating, setRating] = useState<number | null>(item.rating);
+  const [note, setNote] = useState(item.note ?? "");
+  const [food, setFood] = useState(item.foodTags.join(", "));
+  const [occasion, setOccasion] = useState(item.occasionTags.join(", "));
+  const [date, setDate] = useState(() => new Date(item.consumedAt.endsWith("Z") ? item.consumedAt : `${item.consumedAt.replace(" ", "T")}Z`).toISOString().slice(0, 10));
+  const [busy, setBusy] = useState(false);
+  const save = async (event: FormEvent) => {
+    event.preventDefault(); setBusy(true);
+    try { await action({ action: "rateConsumption", consumptionId: item.id, rating, note, foodTags: food, occasionTags: occasion, consumedAt: `${date}T12:00:00.000Z` }); await refresh(true); onClose(); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Modal title={item.rating ? "Rediger vurdering" : "Hvordan var vinen?"} onClose={onClose} className="rating-modal">
+      <form onSubmit={save}>
+        <div className="rating-wine"><WineArtwork wine={item} /><span><small>{item.vintage}</small><b>{item.name}</b><em>Flasken er registrert som drukket</em></span></div>
+        <fieldset className="star-field"><legend>Vurdering</legend><div>{[1, 2, 3, 4, 5].map((value) => <button type="button" key={value} onClick={() => setRating(value)} aria-label={`${value} stjerner`} aria-pressed={rating === value}><Star className={rating && value <= rating ? "filled" : ""} /></button>)}</div><small>{rating ? ["", "Ikke min stil", "Helt grei", "God", "Veldig god", "En favoritt"][rating] : "Valgfritt"}</small></fieldset>
+        <label>Dato<input type="date" value={date} onChange={(event) => setDate(event.target.value)} /></label>
+        <label>Notat<textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="Hva la du merke til?" rows={3} /></label>
+        <div className="form-grid"><label><span><Utensils /> Mat</span><input value={food} onChange={(event) => setFood(event.target.value)} placeholder="Torsk, pasta" /></label><label><span><PartyPopper /> Anledning</span><input value={occasion} onChange={(event) => setOccasion(event.target.value)} placeholder="Middag, kos" /></label></div>
+        <div className="button-row"><button type="button" className="text-button" onClick={onClose}>Gjør det senere</button><button className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Check />} Lagre vurdering</button></div>
+      </form>
+    </Modal>
+  );
+}
+
+function ScanDialog({ cellarId, wines, action, refresh, onClose, onOpenWine, onDrink }: { cellarId: string; wines: Wine[]; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void>; onClose: () => void; onOpenWine: (wine: Wine) => void; onDrink: (wine: Wine) => void }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const controlsRef = useRef<IScannerControls | null>(null);
+  const [mode, setMode] = useState<"camera" | "manual" | "loading" | "known" | "form" | "error">("camera");
+  const [code, setCode] = useState("");
+  const [message, setMessage] = useState("");
+  const [known, setKnown] = useState<KnownLookup | null>(null);
+  const [selectedVintage, setSelectedVintage] = useState("");
+  const [form, setForm] = useState({ name: "", producer: "", wineType: "red", country: "", region: "", grapes: "", vintage: String(new Date().getFullYear()), count: 1, imageUrl: "", dataSource: "manual", sourceUrl: "" });
+  const [busy, setBusy] = useState(false);
+
+  const stopCamera = useCallback(() => { controlsRef.current?.stop(); controlsRef.current = null; }, []);
+  const lookup = useCallback(async (barcode: string) => {
+    stopCamera(); setMode("loading"); setCode(barcode);
+    try {
+      const result = await parseResponse<KnownLookup | SuggestionLookup>(await fetch(`/api/lookup/${encodeURIComponent(barcode)}?cellar=${encodeURIComponent(cellarId)}`, { cache: "no-store" }));
+      if (result.kind === "known") {
+        setKnown(result);
+        setSelectedVintage(result.vintages[0]?.vintageId ?? "");
+        setMode("known");
+      } else if (result.lookup.kind === "found") {
+        const product = result.lookup.product;
+        setForm((current) => ({ ...current, ...product, grapes: product.grapes.join(", "), imageUrl: product.imageUrl ?? "", dataSource: product.source, sourceUrl: product.sourceUrl ?? "" }));
+        setMessage(result.cached ? "Forslag hentet fra lokal cache. Kontroller opplysningene." : "Forslag fra produktdatakilden. Kontroller opplysningene.");
+        setMode("form");
+      } else {
+        setMessage(result.lookup.message);
+        setForm((current) => ({ ...current, name: "", producer: "", dataSource: "manual", sourceUrl: "" }));
+        setMode("form");
+      }
+    } catch (caught) {
+      setMessage(caught instanceof Error ? caught.message : "Oppslaget mislyktes.");
+      setMode("error");
+    }
+  }, [cellarId, stopCamera]);
+
+  useEffect(() => {
+    if (mode !== "camera" || !videoRef.current) return;
+    let cancelled = false;
+    void import("@zxing/browser").then(({ BrowserMultiFormatReader }) => {
+      if (cancelled || !videoRef.current) return;
+      const reader = new BrowserMultiFormatReader();
+      return reader.decodeFromVideoDevice(undefined, videoRef.current, (result, _error, controls) => {
+        controlsRef.current = controls;
+        if (result && !cancelled) void lookup(result.getText());
+      });
+    }).catch((error: unknown) => {
+      if (cancelled) return;
+      setMessage(error instanceof DOMException && error.name === "NotAllowedError" ? "Kameratilgang ble avvist. Tillat kamera i nettleseren, eller skriv inn strekkoden." : "Kameraet kunne ikke startes. Du kan skrive inn strekkoden manuelt.");
+      setMode("error");
+    });
+    return () => { cancelled = true; stopCamera(); };
+  }, [lookup, mode, stopCamera]);
+
+  const manualSubmit = (event: FormEvent) => { event.preventDefault(); if (code.trim()) void lookup(code.trim()); };
+  const saveNew = async (event: FormEvent) => {
+    event.preventDefault(); setBusy(true);
+    try { await action({ action: "addWine", barcode: code, ...form, grapes: form.grapes }); await refresh(true); onClose(); }
+    catch (caught) { setMessage(caught instanceof Error ? caught.message : "Vinen kunne ikke lagres."); }
+    finally { setBusy(false); }
+  };
+  const selected = known?.vintages.find((vintage) => vintage.vintageId === selectedVintage);
+  const selectedWine = wines.find((wine) => wine.vintageId === selectedVintage);
+  const addKnown = async () => {
+    if (!known || !selected) return; setBusy(true);
+    try { await action({ action: "addWine", ...known.product, vintage: selected.vintage, count: 1 }); await refresh(true); onClose(); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <Modal title="Skann flaske" onClose={() => { stopCamera(); onClose(); }} className="scan-modal">
+      {mode === "camera" && <div className="camera-view"><video ref={videoRef} muted playsInline aria-label="Kamerabilde for strekkodeskanning" /><div className="scan-frame"><span /><span /><span /><span /></div><div className="camera-copy"><b>Hold strekkoden innenfor rammen</b><small>Vi registrerer ingenting før du bekrefter.</small></div><button className="camera-manual" onClick={() => { stopCamera(); setMode("manual"); }}><Keyboard /> Skriv inn koden</button></div>}
+      {mode === "manual" && <form className="scan-step" onSubmit={manualSubmit}><button className="back-button" type="button" onClick={() => setMode("camera")}><ArrowLeft /> Tilbake til kamera</button><div className="step-icon"><Keyboard /></div><span className="eyebrow">Manuell strekkode</span><h3>Skriv inn sifrene under strekkoden</h3><p>EAN-8, UPC og EAN-13 støttes.</p><label>Strekkode<input inputMode="numeric" autoComplete="off" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))} placeholder="7090057530011" /></label><button className="primary-button" disabled={!code}>Slå opp vin <ChevronRight /></button></form>}
+      {mode === "loading" && <div className="scan-step scan-loading" role="status"><LoaderCircle className="spin" /><span className="eyebrow">Strekkode {code}</span><h3>Henter produktdata</h3><p>Vi sjekker først vinskapet og deretter den eksterne datakilden.</p></div>}
+      {mode === "error" && <div className="scan-step"><div className="step-icon step-icon--warning"><AlertTriangle /></div><span className="eyebrow">Kunne ikke skanne</span><h3>Vi trenger en annen vei</h3><p>{message}</p><div className="button-row"><button className="secondary-button" onClick={() => setMode("camera")}><Camera /> Prøv kamera igjen</button><button className="primary-button" onClick={() => setMode("manual")}><Keyboard /> Skriv inn kode</button></div></div>}
+      {mode === "known" && known && <div className="scan-result"><div className="found-banner"><CircleCheck /><span><small>Finnes i vinskapet</small><b>{known.product.name}</b><em>{known.product.producer || "Produsent ikke oppgitt"}</em></span></div><fieldset className="vintage-picker"><legend>Velg riktig årgang</legend>{known.vintages.map((vintage, index) => <label key={vintage.vintageId} className={selectedVintage === vintage.vintageId ? "selected" : ""}><input type="radio" name="known-vintage" value={vintage.vintageId} checked={selectedVintage === vintage.vintageId} onChange={() => setSelectedVintage(vintage.vintageId)} /><span><b>{vintage.vintage}</b><small>{vintage.availableCount} på lager · {vintage.drinkEnd ? `drikk innen ${vintage.drinkEnd.slice(0, 4)}` : "ukjent drikkeperiode"}</small></span>{index === 0 && known.vintages.length > 1 && <em>Foreslått</em>}</label>)}</fieldset><p className="choice-note">Valget blir ikke utført før du trykker på en handling.</p><div className="known-actions"><button className="secondary-button" disabled={busy || !selected} onClick={() => void addKnown()}><Plus /> Legg til flaske</button><button className="primary-button" disabled={busy || !selected || !selected.availableCount} onClick={() => selectedWine && void onDrink(selectedWine)}><WineIcon /> Drikk én</button><button className="text-button" disabled={!selectedWine} onClick={() => selectedWine && onOpenWine(selectedWine)}>Se detaljer</button></div></div>}
+      {mode === "form" && <form className="scan-form" onSubmit={saveNew}><div className="source-note"><Info /><span><b>{form.dataSource === "manual" ? "Manuell registrering" : "Produktforslag – kontroller før lagring"}</b><small>{message}</small></span></div><div className="form-grid"><label className="full-field">Navn på vinen<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Vinens navn" required /></label><label>Produsent<input value={form.producer} onChange={(event) => setForm({ ...form, producer: event.target.value })} placeholder="Valgfritt" /></label><label>Vintype<select value={form.wineType} onChange={(event) => setForm({ ...form, wineType: event.target.value })}>{Object.entries(wineTypeCopy).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Land<input value={form.country} onChange={(event) => setForm({ ...form, country: event.target.value })} /></label><label>Region<input value={form.region} onChange={(event) => setForm({ ...form, region: event.target.value })} /></label><label className="full-field">Druer<input value={form.grapes} onChange={(event) => setForm({ ...form, grapes: event.target.value })} placeholder="F.eks. Pinot Noir" /></label></div><fieldset className="vintage-choice"><legend>Årgang</legend><div><label><input type="radio" name="vintage-kind" checked={/^\d{4}$/.test(form.vintage)} onChange={() => setForm({ ...form, vintage: String(new Date().getFullYear()) })} /> Årgang</label><label><input type="radio" name="vintage-kind" checked={form.vintage === "NV"} onChange={() => setForm({ ...form, vintage: "NV" })} /> NV</label><label><input type="radio" name="vintage-kind" checked={form.vintage === "Ukjent"} onChange={() => setForm({ ...form, vintage: "Ukjent" })} /> Ukjent</label></div>{/^\d{4}$/.test(form.vintage) && <input className="year-input" inputMode="numeric" value={form.vintage} onChange={(event) => setForm({ ...form, vintage: event.target.value.replace(/\D/g, "").slice(0, 4) })} aria-label="Årgang" />}</fieldset><div className="quantity-row"><span><b>Antall flasker</b><small>Du kan legge til flere samtidig.</small></span><div><button type="button" onClick={() => setForm({ ...form, count: Math.max(1, form.count - 1) })} aria-label="Reduser antall"><Minus /></button><b>{form.count}</b><button type="button" onClick={() => setForm({ ...form, count: Math.min(99, form.count + 1) })} aria-label="Øk antall"><Plus /></button></div></div>{message && form.dataSource === "manual" && <p className="form-hint"><AlertTriangle /> Eksterne data ble ikke brukt. Appen fungerer likevel fullt ut.</p>}<button className="primary-button save-wine-button" disabled={busy || !form.name.trim()}>{busy ? <LoaderCircle className="spin" /> : <Check />} Bekreft og legg til {form.count} {form.count === 1 ? "flaske" : "flasker"}</button></form>}
+    </Modal>
+  );
+}

@@ -1,0 +1,349 @@
+import { estimateDrinkWindow, normalizeBarcode, normalizeVintage, parseStringList } from "@/lib/wine-logic";
+import { ensureAppUser, getAppUser, jsonError, requireMember } from "@/lib/server-auth";
+
+export const dynamic = "force-dynamic";
+
+type Payload = Record<string, unknown>;
+
+function fail(message: string, status = 400): never {
+  const error = new Error(message);
+  Object.assign(error, { status });
+  throw error;
+}
+
+function text(value: unknown, maximum = 180): string {
+  return String(value ?? "").trim().slice(0, maximum);
+}
+
+function required(value: unknown, label: string, maximum = 180): string {
+  const result = text(value, maximum);
+  if (!result) fail(`${label} mangler.`);
+  return result;
+}
+
+function month(value: unknown): string | null {
+  const result = text(value, 7);
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(result) ? result : null;
+}
+
+async function sha256(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((part) => part.toString(16).padStart(2, "0")).join("");
+}
+
+function invitationToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  return [...bytes].map((part) => part.toString(16).padStart(2, "0")).join("");
+}
+
+function allowedWineType(value: unknown): string {
+  const result = text(value, 20).toLowerCase();
+  return ["red", "white", "rose", "sparkling", "dessert", "fortified", "other"].includes(result)
+    ? result
+    : "other";
+}
+
+export async function POST(request: Request) {
+  try {
+    const user = await getAppUser();
+    if (!user) return Response.json({ error: "Du må logge inn." }, { status: 401 });
+    const database = await ensureAppUser(user);
+    const body = (await request.json()) as Payload;
+    const action = required(body.action, "Handling", 40);
+
+    if (action === "createCellar") {
+      const name = required(body.name, "Navn", 80);
+      const cellarId = crypto.randomUUID();
+      await database.batch([
+        database.prepare("INSERT INTO cellars (id, name, created_by) VALUES (?, ?, ?)").bind(cellarId, name, user.userId),
+        database.prepare("INSERT INTO memberships (cellar_id, user_id) VALUES (?, ?)").bind(cellarId, user.userId),
+      ]);
+      return Response.json({ ok: true, cellarId }, { status: 201 });
+    }
+
+    if (action === "acceptInvite") {
+      const token = required(body.token, "Invitasjonslenke", 128);
+      const tokenHash = await sha256(token);
+      const invite = await database
+        .prepare(`SELECT id, cellar_id AS cellarId, email, status, expires_at AS expiresAt
+          FROM invitations WHERE token_hash = ? LIMIT 1`)
+        .bind(tokenHash)
+        .first<{ id: string; cellarId: string; email: string | null; status: string; expiresAt: string }>();
+      if (!invite || invite.status !== "pending") fail("Invitasjonen er ugyldig eller allerede brukt.", 410);
+      if (new Date(invite.expiresAt) <= new Date()) fail("Invitasjonen har utløpt.", 410);
+      if (invite.email && invite.email.toLowerCase() !== user.email.toLowerCase()) {
+        fail("Invitasjonen er sendt til en annen e-postadresse.", 403);
+      }
+      await database.batch([
+        database.prepare("INSERT OR IGNORE INTO memberships (cellar_id, user_id) VALUES (?, ?)").bind(invite.cellarId, user.userId),
+        database.prepare(`UPDATE invitations SET status = 'accepted', accepted_by = ?, accepted_at = CURRENT_TIMESTAMP
+          WHERE id = ? AND status = 'pending'`).bind(user.userId, invite.id),
+      ]);
+      return Response.json({ ok: true, cellarId: invite.cellarId });
+    }
+
+    const cellarId = required(body.cellarId, "Vinskap", 80);
+    await requireMember(database, user.userId, cellarId);
+
+    if (action === "invite") {
+      const email = text(body.email, 180).toLowerCase() || null;
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail("Skriv inn en gyldig e-postadresse.");
+      const token = invitationToken();
+      const tokenHash = await sha256(token);
+      const inviteId = crypto.randomUUID();
+      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+      await database
+        .prepare(`INSERT INTO invitations (id, cellar_id, email, token_hash, expires_at, created_by)
+          VALUES (?, ?, ?, ?, ?, ?)`) 
+        .bind(inviteId, cellarId, email, tokenHash, expiresAt, user.userId)
+        .run();
+      return Response.json({ ok: true, token, expiresAt }, { status: 201 });
+    }
+
+    if (action === "addWine") {
+      const rawBarcode = text(body.barcode, 40);
+      const barcode = rawBarcode ? normalizeBarcode(rawBarcode) : `MANUAL-${crypto.randomUUID()}`;
+      if (rawBarcode && !barcode) fail("Strekkoden er ugyldig. Kontroller sifrene og prøv igjen.");
+      const name = required(body.name, "Navn", 160);
+      const producer = text(body.producer, 120) || null;
+      const wineType = allowedWineType(body.wineType);
+      const country = text(body.country, 80) || null;
+      const region = text(body.region, 100) || null;
+      const grapes = parseStringList(body.grapes);
+      const imageUrl = text(body.imageUrl, 500) || null;
+      const dataSource = ["open_food_facts", "local_sample"].includes(text(body.dataSource, 30))
+        ? text(body.dataSource, 30)
+        : "manual";
+      const sourceUrl = text(body.sourceUrl, 500) || null;
+      const vintage = normalizeVintage(text(body.vintage, 20));
+      const count = Math.max(1, Math.min(99, Number(body.count) || 1));
+
+      let product = await database
+        .prepare("SELECT id FROM wine_products WHERE cellar_id = ? AND barcode = ? LIMIT 1")
+        .bind(cellarId, barcode)
+        .first<{ id: string }>();
+      if (!product) {
+        const productId = crypto.randomUUID();
+        await database.prepare(`INSERT OR IGNORE INTO wine_products
+          (id, cellar_id, barcode, name, producer, wine_type, country, region, grapes_json, image_url, data_source, source_url)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .bind(productId, cellarId, barcode, name, producer, wineType, country, region, JSON.stringify(grapes), imageUrl, dataSource, sourceUrl)
+          .run();
+        product = await database
+          .prepare("SELECT id FROM wine_products WHERE cellar_id = ? AND barcode = ? LIMIT 1")
+          .bind(cellarId, barcode)
+          .first<{ id: string }>();
+      } else {
+        await database.prepare(`UPDATE wine_products SET name = ?, producer = ?, wine_type = ?, country = ?, region = ?,
+          grapes_json = ?, image_url = COALESCE(?, image_url), data_source = ?, source_url = ?, updated_at = CURRENT_TIMESTAMP
+          WHERE id = ? AND cellar_id = ?`)
+          .bind(name, producer, wineType, country, region, JSON.stringify(grapes), imageUrl, dataSource, sourceUrl, product.id, cellarId)
+          .run();
+      }
+      if (!product) fail("Vinen kunne ikke lagres.", 500);
+
+      let wineVintage = await database
+        .prepare("SELECT id, drink_window_manual AS drinkWindowManual FROM wine_vintages WHERE product_id = ? AND vintage_label = ? LIMIT 1")
+        .bind(product.id, vintage)
+        .first<{ id: string; drinkWindowManual: number }>();
+      if (!wineVintage) {
+        const estimate = estimateDrinkWindow({ vintage, wineType, grapes, region });
+        const suppliedStart = month(body.drinkStart);
+        const suppliedEnd = month(body.drinkEnd);
+        const isManual = Boolean(suppliedStart && suppliedEnd);
+        const vintageId = crypto.randomUUID();
+        await database.prepare(`INSERT OR IGNORE INTO wine_vintages
+          (id, product_id, vintage_label, drink_start, drink_end, drink_source, drink_confidence, drink_explanation, drink_window_manual)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .bind(
+            vintageId,
+            product.id,
+            vintage,
+            isManual ? suppliedStart : estimate.start,
+            isManual ? suppliedEnd : estimate.end,
+            isManual ? "manual" : estimate.source,
+            isManual ? "high" : estimate.confidence,
+            isManual ? "Perioden er satt av et medlem i vinskapet." : estimate.explanation,
+            isManual ? 1 : 0,
+          )
+          .run();
+        wineVintage = await database
+          .prepare("SELECT id, drink_window_manual AS drinkWindowManual FROM wine_vintages WHERE product_id = ? AND vintage_label = ? LIMIT 1")
+          .bind(product.id, vintage)
+          .first<{ id: string; drinkWindowManual: number }>();
+      }
+      if (!wineVintage) fail("Årgangen kunne ikke lagres.", 500);
+
+      const bottleStatements: D1PreparedStatement[] = [];
+      for (let index = 0; index < count; index += 1) {
+        bottleStatements.push(
+          database.prepare("INSERT INTO bottles (id, cellar_id, vintage_id, added_by) VALUES (?, ?, ?, ?)")
+            .bind(crypto.randomUUID(), cellarId, wineVintage.id, user.userId),
+        );
+      }
+      await database.batch(bottleStatements);
+      return Response.json({ ok: true, vintageId: wineVintage.id, count }, { status: 201 });
+    }
+
+    if (action === "drinkOne") {
+      const vintageId = required(body.vintageId, "Årgang", 80);
+      const bottle = await database
+        .prepare(`SELECT id FROM bottles WHERE cellar_id = ? AND vintage_id = ? AND status = 'available'
+          ORDER BY added_at ASC, id ASC LIMIT 1`)
+        .bind(cellarId, vintageId)
+        .first<{ id: string }>();
+      if (!bottle) fail("Det er ingen flasker igjen av denne vinen.", 409);
+      const consumptionId = crypto.randomUUID();
+      const results = await database.batch([
+        database.prepare(`INSERT INTO consumptions (id, cellar_id, bottle_id, user_id)
+          SELECT ?, cellar_id, id, ? FROM bottles
+          WHERE id = ? AND cellar_id = ? AND status = 'available'`)
+          .bind(consumptionId, user.userId, bottle.id, cellarId),
+        database.prepare(`UPDATE bottles SET status = 'consumed', consumed_by = ?, consumed_at = CURRENT_TIMESTAMP, consumption_id = ?
+          WHERE id = ? AND cellar_id = ? AND status = 'available'`)
+          .bind(user.userId, consumptionId, bottle.id, cellarId),
+      ]);
+      if (Number(results[0].meta?.changes ?? 0) !== 1 || Number(results[1].meta?.changes ?? 0) !== 1) {
+        fail("Flasken ble akkurat brukt av et annet medlem. Beholdningen er oppdatert.", 409);
+      }
+      return Response.json({ ok: true, consumptionId, bottleId: bottle.id });
+    }
+
+    if (action === "rateConsumption") {
+      const consumptionId = required(body.consumptionId, "Historikkpost", 80);
+      const ratingValue = body.rating == null || body.rating === "" ? null : Number(body.rating);
+      if (ratingValue != null && (!Number.isInteger(ratingValue) || ratingValue < 1 || ratingValue > 5)) {
+        fail("Vurderingen må være fra 1 til 5 stjerner.");
+      }
+      const consumedAt = text(body.consumedAt, 32);
+      if (consumedAt && Number.isNaN(new Date(consumedAt).getTime())) fail("Datoen er ugyldig.");
+      const result = await database.prepare(`UPDATE consumptions
+        SET rating = ?, note = ?, food_tags_json = ?, occasion_tags_json = ?,
+          consumed_at = COALESCE(?, consumed_at), updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND cellar_id = ?`)
+        .bind(
+          ratingValue,
+          text(body.note, 1200) || null,
+          JSON.stringify(parseStringList(body.foodTags)),
+          JSON.stringify(parseStringList(body.occasionTags)),
+          consumedAt || null,
+          consumptionId,
+          cellarId,
+        )
+        .run();
+      if (Number(result.meta?.changes ?? 0) !== 1) fail("Historikkposten finnes ikke.", 404);
+      return Response.json({ ok: true });
+    }
+
+    if (action === "undoConsumption") {
+      const consumptionId = required(body.consumptionId, "Historikkpost", 80);
+      const consumption = await database.prepare(`SELECT bottle_id AS bottleId FROM consumptions
+        WHERE id = ? AND cellar_id = ? AND consumed_at >= datetime('now', '-15 minutes') LIMIT 1`)
+        .bind(consumptionId, cellarId)
+        .first<{ bottleId: string }>();
+      if (!consumption) fail("Angrefristen er utløpt eller posten finnes ikke.", 409);
+      await database.batch([
+        database.prepare(`UPDATE bottles SET status = 'available', consumed_by = NULL, consumed_at = NULL, consumption_id = NULL
+          WHERE id = ? AND cellar_id = ? AND consumption_id = ?`).bind(consumption.bottleId, cellarId, consumptionId),
+        database.prepare("DELETE FROM consumptions WHERE id = ? AND cellar_id = ?").bind(consumptionId, cellarId),
+      ]);
+      return Response.json({ ok: true });
+    }
+
+    if (action === "createTag") {
+      const name = required(body.name, "Navn", 60);
+      const tagId = crypto.randomUUID();
+      try {
+        await database.prepare("INSERT INTO tags (id, cellar_id, name, color) VALUES (?, ?, ?, ?)")
+          .bind(tagId, cellarId, name, text(body.color, 20) || "burgundy")
+          .run();
+      } catch {
+        fail("En samling med dette navnet finnes allerede.", 409);
+      }
+      return Response.json({ ok: true, tagId }, { status: 201 });
+    }
+
+    if (action === "renameTag") {
+      const tagId = required(body.tagId, "Samling", 80);
+      const name = required(body.name, "Navn", 60);
+      const result = await database.prepare("UPDATE tags SET name = ? WHERE id = ? AND cellar_id = ?")
+        .bind(name, tagId, cellarId)
+        .run();
+      if (Number(result.meta?.changes ?? 0) !== 1) fail("Samlingen finnes ikke.", 404);
+      return Response.json({ ok: true });
+    }
+
+    if (action === "deleteTag") {
+      const tagId = required(body.tagId, "Samling", 80);
+      const result = await database.prepare("DELETE FROM tags WHERE id = ? AND cellar_id = ?")
+        .bind(tagId, cellarId)
+        .run();
+      if (Number(result.meta?.changes ?? 0) !== 1) fail("Samlingen finnes ikke.", 404);
+      return Response.json({ ok: true });
+    }
+
+    if (action === "toggleTag") {
+      const tagId = required(body.tagId, "Samling", 80);
+      const vintageId = required(body.vintageId, "Vin", 80);
+      const [tag, wine] = await Promise.all([
+        database.prepare("SELECT 1 AS found FROM tags WHERE id = ? AND cellar_id = ?").bind(tagId, cellarId).first(),
+        database.prepare(`SELECT 1 AS found FROM bottles WHERE vintage_id = ? AND cellar_id = ? LIMIT 1`).bind(vintageId, cellarId).first(),
+      ]);
+      if (!tag || !wine) fail("Vinen eller samlingen finnes ikke.", 404);
+      const assigned = await database.prepare("SELECT 1 AS found FROM wine_tags WHERE vintage_id = ? AND tag_id = ?")
+        .bind(vintageId, tagId).first();
+      if (assigned) {
+        await database.prepare("DELETE FROM wine_tags WHERE vintage_id = ? AND tag_id = ?").bind(vintageId, tagId).run();
+      } else {
+        await database.prepare("INSERT INTO wine_tags (vintage_id, tag_id) VALUES (?, ?)").bind(vintageId, tagId).run();
+      }
+      return Response.json({ ok: true, assigned: !assigned });
+    }
+
+    if (action === "updateWine") {
+      const vintageId = required(body.vintageId, "Vin", 80);
+      const wine = await database.prepare(`SELECT p.id AS productId FROM wine_vintages v
+        JOIN wine_products p ON p.id = v.product_id
+        WHERE v.id = ? AND p.cellar_id = ? LIMIT 1`).bind(vintageId, cellarId).first<{ productId: string }>();
+      if (!wine) fail("Vinen finnes ikke.", 404);
+      const name = required(body.name, "Navn", 160);
+      const start = month(body.drinkStart);
+      const end = month(body.drinkEnd);
+      if ((start && !end) || (!start && end) || (start && end && start > end)) {
+        fail("Drikkeperioden må ha gyldig start og slutt.");
+      }
+      await database.batch([
+        database.prepare(`UPDATE wine_products SET name = ?, producer = ?, wine_type = ?, country = ?, region = ?,
+          grapes_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND cellar_id = ?`)
+          .bind(
+            name,
+            text(body.producer, 120) || null,
+            allowedWineType(body.wineType),
+            text(body.country, 80) || null,
+            text(body.region, 100) || null,
+            JSON.stringify(parseStringList(body.grapes)),
+            wine.productId,
+            cellarId,
+          ),
+        database.prepare(`UPDATE wine_vintages SET drink_start = ?, drink_end = ?, drink_source = ?,
+          drink_confidence = ?, drink_explanation = ?, drink_window_manual = ?, updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?`)
+          .bind(
+            start,
+            end,
+            start && end ? "manual" : "estimate",
+            start && end ? "high" : "low",
+            start && end ? "Perioden er satt av et medlem i vinskapet." : "Det finnes ikke nok informasjon til å beregne en periode.",
+            start && end ? 1 : 0,
+            vintageId,
+          ),
+      ]);
+      return Response.json({ ok: true });
+    }
+
+    fail("Ukjent handling.", 404);
+  } catch (error) {
+    return jsonError(error);
+  }
+}

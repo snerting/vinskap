@@ -1,0 +1,117 @@
+import { seedDemoCellar } from "@/db/runtime";
+import { safeJsonList } from "@/lib/wine-logic";
+import { ensureAppUser, getAppUser, jsonError } from "@/lib/server-auth";
+
+export const dynamic = "force-dynamic";
+
+function list<T>(result: D1Result<T>): T[] {
+  return result.results ?? [];
+}
+
+export async function GET(request: Request) {
+  try {
+    const user = await getAppUser();
+    if (!user) return Response.json({ error: "Du må logge inn." }, { status: 401 });
+    const database = await ensureAppUser(user);
+    if (user.isDemo) await seedDemoCellar(database, user.userId);
+
+    const requestedCellar = new URL(request.url).searchParams.get("cellar");
+    const cellarsResult = await database
+      .prepare(`SELECT c.id, c.name, m.joined_at AS joinedAt
+        FROM memberships m JOIN cellars c ON c.id = m.cellar_id
+        WHERE m.user_id = ? ORDER BY m.joined_at ASC`)
+      .bind(user.userId)
+      .all<{ id: string; name: string; joinedAt: string }>();
+    const cellars = list(cellarsResult);
+    const cellar = cellars.find((item) => item.id === requestedCellar) ?? cellars[0] ?? null;
+
+    if (!cellar) {
+      return Response.json({
+        user: { id: user.userId, email: user.email, displayName: user.displayName, isDemo: user.isDemo },
+        cellar: null,
+        cellars: [],
+        members: [],
+        wines: [],
+        consumed: [],
+        tags: [],
+        stats: { available: 0, consumed: 0 },
+      });
+    }
+
+    const [membersResult, winesResult, consumedResult, tagsResult, statsResult] = await database.batch([
+      database.prepare(`SELECT u.id, u.email, u.display_name AS displayName, m.joined_at AS joinedAt
+        FROM memberships m JOIN users u ON u.id = m.user_id
+        WHERE m.cellar_id = ? ORDER BY m.joined_at ASC`).bind(cellar.id),
+      database.prepare(`SELECT
+          v.id AS vintageId, p.id AS productId, p.barcode, p.name, p.producer,
+          p.wine_type AS wineType, p.country, p.region, p.grapes_json AS grapesJson,
+          p.image_url AS imageUrl, p.data_source AS dataSource, p.source_url AS sourceUrl,
+          v.vintage_label AS vintage, v.drink_start AS drinkStart, v.drink_end AS drinkEnd,
+          v.drink_source AS drinkSource, v.drink_confidence AS drinkConfidence,
+          v.drink_explanation AS drinkExplanation, v.drink_window_manual AS drinkWindowManual,
+          SUM(CASE WHEN b.status = 'available' THEN 1 ELSE 0 END) AS availableCount,
+          SUM(CASE WHEN b.status = 'consumed' THEN 1 ELSE 0 END) AS consumedCount,
+          COUNT(b.id) AS totalCount, MAX(b.added_at) AS latestAdded,
+          (SELECT GROUP_CONCAT(wt.tag_id) FROM wine_tags wt WHERE wt.vintage_id = v.id) AS tagIds
+        FROM bottles b
+        JOIN wine_vintages v ON v.id = b.vintage_id
+        JOIN wine_products p ON p.id = v.product_id
+        WHERE b.cellar_id = ?
+        GROUP BY v.id, p.id
+        ORDER BY latestAdded DESC`).bind(cellar.id),
+      database.prepare(`SELECT
+          c.id, c.bottle_id AS bottleId, c.consumed_at AS consumedAt, c.rating, c.note,
+          c.food_tags_json AS foodTagsJson, c.occasion_tags_json AS occasionTagsJson,
+          u.display_name AS consumedBy, v.id AS vintageId, v.vintage_label AS vintage,
+          p.id AS productId, p.name, p.producer, p.wine_type AS wineType, p.image_url AS imageUrl
+        FROM consumptions c
+        JOIN bottles b ON b.id = c.bottle_id
+        JOIN wine_vintages v ON v.id = b.vintage_id
+        JOIN wine_products p ON p.id = v.product_id
+        JOIN users u ON u.id = c.user_id
+        WHERE c.cellar_id = ?
+        ORDER BY c.consumed_at DESC LIMIT 100`).bind(cellar.id),
+      database.prepare(`SELECT t.id, t.name, t.color, COUNT(wt.vintage_id) AS wineCount
+        FROM tags t LEFT JOIN wine_tags wt ON wt.tag_id = t.id
+        WHERE t.cellar_id = ? GROUP BY t.id ORDER BY t.name COLLATE NOCASE`).bind(cellar.id),
+      database.prepare(`SELECT
+          SUM(CASE WHEN status = 'available' THEN 1 ELSE 0 END) AS available,
+          SUM(CASE WHEN status = 'consumed' THEN 1 ELSE 0 END) AS consumed
+        FROM bottles WHERE cellar_id = ?`).bind(cellar.id),
+    ]);
+
+    const wines = list(winesResult as D1Result<Record<string, unknown>>).map((wine) => ({
+      ...wine,
+      availableCount: Number(wine.availableCount ?? 0),
+      consumedCount: Number(wine.consumedCount ?? 0),
+      totalCount: Number(wine.totalCount ?? 0),
+      drinkWindowManual: Boolean(wine.drinkWindowManual),
+      grapes: safeJsonList(wine.grapesJson),
+      tagIds: typeof wine.tagIds === "string" && wine.tagIds ? wine.tagIds.split(",") : [],
+      grapesJson: undefined,
+    }));
+    const consumed = list(consumedResult as D1Result<Record<string, unknown>>).map((item) => ({
+      ...item,
+      rating: item.rating == null ? null : Number(item.rating),
+      foodTags: safeJsonList(item.foodTagsJson),
+      occasionTags: safeJsonList(item.occasionTagsJson),
+      foodTagsJson: undefined,
+      occasionTagsJson: undefined,
+    }));
+    const statsRow = list(statsResult as D1Result<Record<string, unknown>>)[0] ?? {};
+
+    return Response.json({
+      user: { id: user.userId, email: user.email, displayName: user.displayName, isDemo: user.isDemo },
+      cellar,
+      cellars,
+      members: list(membersResult as D1Result<Record<string, unknown>>),
+      wines,
+      consumed,
+      tags: list(tagsResult as D1Result<Record<string, unknown>>).map((tag) => ({ ...tag, wineCount: Number(tag.wineCount ?? 0) })),
+      stats: { available: Number(statsRow.available ?? 0), consumed: Number(statsRow.consumed ?? 0) },
+      syncedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    return jsonError(error);
+  }
+}
