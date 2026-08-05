@@ -205,7 +205,10 @@ select { appearance: none; padding-right: 36px; }
 .filter-row label { position: relative; flex: 0 0 auto; font-size: 0; }
 .filter-row select { width: auto; min-width: 128px; min-height: 44px; padding: 8px 35px 8px 12px; border-radius: 12px; font-size: .78rem; font-weight: 700; }
 .filter-row label > svg { position: absolute; right: 10px; bottom: 12px; width: 15px; height: 15px; pointer-events: none; }
+.result-summary { display: flex; min-height: 42px; align-items: center; justify-content: space-between; gap: 12px; }
 .result-count { margin: 8px 0 12px; font-size: .78rem; font-weight: 700; }
+.result-summary .text-button { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; font-size: .76rem; }
+.result-summary .text-button svg { width: 14px; height: 14px; }
 .wine-list { display: grid; gap: 12px; }
 .wine-card { overflow: hidden; border: 1px solid var(--line); border-radius: 19px; background: var(--surface); box-shadow: var(--shadow-sm); }
 .wine-card__main { display: grid; width: 100%; grid-template-columns: 78px 1fr auto; align-items: center; gap: 14px; padding: 12px; border: 0; background: transparent; text-align: left; }

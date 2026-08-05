@@ -48,6 +48,7 @@ import { compareDrinkPriority, getDrinkStatus, type DrinkStatus } from "@/lib/wi
 type Tab = "home" | "wines" | "scan" | "collections" | "profile";
 type InventoryTab = "available" | "consumed";
 type Theme = "light" | "dark";
+type WineSort = "priority" | "drinkEnd" | "name" | "producer" | "country" | "region" | "grape" | "type" | "vintageDesc" | "vintageAsc" | "countDesc" | "recent";
 
 type AppUser = { id: string; email: string; displayName: string; isDemo: boolean };
 type Cellar = { id: string; name: string };
@@ -157,6 +158,36 @@ const wineTypeCopy: Record<string, string> = {
   fortified: "Sterkvin",
   other: "Annen vin",
 };
+
+const norwegianCollator = new Intl.Collator("nb-NO", { sensitivity: "base", numeric: true });
+
+function compareOptionalText(left: string | null | undefined, right: string | null | undefined): number {
+  const leftValue = left?.trim();
+  const rightValue = right?.trim();
+  if (!leftValue && !rightValue) return 0;
+  if (!leftValue) return 1;
+  if (!rightValue) return -1;
+  return norwegianCollator.compare(leftValue, rightValue);
+}
+
+function primaryGrape(wine: Pick<Wine, "grapes">): string | null {
+  return [...wine.grapes].sort(norwegianCollator.compare)[0] ?? null;
+}
+
+function compareWines(left: Wine, right: Wine, sort: WineSort): number {
+  if (sort === "priority") return compareDrinkPriority(left, right);
+  if (sort === "drinkEnd") return compareOptionalText(left.drinkEnd, right.drinkEnd);
+  if (sort === "name") return norwegianCollator.compare(left.name, right.name);
+  if (sort === "producer") return compareOptionalText(left.producer, right.producer) || norwegianCollator.compare(left.name, right.name);
+  if (sort === "country") return compareOptionalText(left.country, right.country) || compareOptionalText(left.region, right.region) || norwegianCollator.compare(left.name, right.name);
+  if (sort === "region") return compareOptionalText(left.region, right.region) || compareOptionalText(left.country, right.country) || norwegianCollator.compare(left.name, right.name);
+  if (sort === "grape") return compareOptionalText(primaryGrape(left), primaryGrape(right)) || norwegianCollator.compare(left.name, right.name);
+  if (sort === "type") return compareOptionalText(wineTypeCopy[left.wineType], wineTypeCopy[right.wineType]) || norwegianCollator.compare(left.name, right.name);
+  if (sort === "vintageDesc") return norwegianCollator.compare(right.vintage, left.vintage) || norwegianCollator.compare(left.name, right.name);
+  if (sort === "vintageAsc") return norwegianCollator.compare(left.vintage, right.vintage) || norwegianCollator.compare(left.name, right.name);
+  if (sort === "countDesc") return right.availableCount - left.availableCount || norwegianCollator.compare(left.name, right.name);
+  return right.latestAdded.localeCompare(left.latestAdded) || norwegianCollator.compare(left.name, right.name);
+}
 
 function displayDate(value: string | null | undefined): string {
   if (!value) return "—";
@@ -634,24 +665,30 @@ function InventoryScreen({ data, inventoryTab, setInventoryTab, onOpen, onDrink,
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [type, setType] = useState("all");
+  const [country, setCountry] = useState("all");
+  const [region, setRegion] = useState("all");
+  const [grape, setGrape] = useState("all");
   const [tag, setTag] = useState("all");
-  const [sort, setSort] = useState("drinkEnd");
+  const [sort, setSort] = useState<WineSort>("priority");
+  const availableWines = useMemo(() => data.wines.filter((wine) => wine.availableCount > 0), [data.wines]);
+  const countries = useMemo(() => [...new Set(availableWines.map((wine) => wine.country).filter((value): value is string => Boolean(value)))].sort(norwegianCollator.compare), [availableWines]);
+  const regions = useMemo(() => [...new Set(availableWines.filter((wine) => country === "all" || wine.country === country).map((wine) => wine.region).filter((value): value is string => Boolean(value)))].sort(norwegianCollator.compare), [availableWines, country]);
+  const grapes = useMemo(() => [...new Set(availableWines.flatMap((wine) => wine.grapes).filter(Boolean))].sort(norwegianCollator.compare), [availableWines]);
   const filtered = useMemo(() => {
-    const normalized = query.toLowerCase();
-    return data.wines
-      .filter((wine) => wine.availableCount > 0)
-      .filter((wine) => !normalized || `${wine.name} ${wine.producer ?? ""}`.toLowerCase().includes(normalized))
+    const normalized = query.trim().toLocaleLowerCase("nb-NO");
+    return availableWines
+      .filter((wine) => !normalized || `${wine.name} ${wine.producer ?? ""} ${wine.country ?? ""} ${wine.region ?? ""} ${wine.grapes.join(" ")}`.toLocaleLowerCase("nb-NO").includes(normalized))
       .filter((wine) => type === "all" || wine.wineType === type)
+      .filter((wine) => country === "all" || wine.country === country)
+      .filter((wine) => region === "all" || wine.region === region)
+      .filter((wine) => grape === "all" || wine.grapes.includes(grape))
       .filter((wine) => tag === "all" || wine.tagIds.includes(tag))
       .filter((wine) => status === "all" || getDrinkStatus(wine.drinkStart, wine.drinkEnd) === status)
-      .sort((a, b) => {
-        if (sort === "name") return a.name.localeCompare(b.name, "nb");
-        if (sort === "vintage") return b.vintage.localeCompare(a.vintage);
-        if (sort === "recent") return b.latestAdded.localeCompare(a.latestAdded);
-        return (a.drinkEnd ?? "9999-12").localeCompare(b.drinkEnd ?? "9999-12");
-      });
-  }, [data.wines, query, sort, status, tag, type]);
+      .sort((left, right) => compareWines(left, right, sort));
+  }, [availableWines, country, grape, query, region, sort, status, tag, type]);
   const consumed = data.consumed.filter((item) => !query || `${item.name} ${item.producer ?? ""}`.toLowerCase().includes(query.toLowerCase()));
+  const hasActiveFilters = Boolean(query) || status !== "all" || type !== "all" || country !== "all" || region !== "all" || grape !== "all" || tag !== "all";
+  const resetFilters = () => { setQuery(""); setStatus("all"); setType("all"); setCountry("all"); setRegion("all"); setGrape("all"); setTag("all"); };
 
   return (
     <div className="page inventory-page">
@@ -660,18 +697,21 @@ function InventoryScreen({ data, inventoryTab, setInventoryTab, onOpen, onDrink,
         <button role="tab" aria-selected={inventoryTab === "available"} className={inventoryTab === "available" ? "active" : ""} onClick={() => setInventoryTab("available")}>På lager <span>{data.stats.available}</span></button>
         <button role="tab" aria-selected={inventoryTab === "consumed"} className={inventoryTab === "consumed" ? "active" : ""} onClick={() => setInventoryTab("consumed")}>Drukket <span>{data.stats.consumed}</span></button>
       </div>
-      <div className="search-field"><Search aria-hidden="true" /><input type="search" placeholder="Søk etter vin eller produsent" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Søk etter vin eller produsent" /></div>
+      <div className="search-field"><Search aria-hidden="true" /><input type="search" placeholder={inventoryTab === "available" ? "Søk etter vin, produsent, land, region eller drue" : "Søk etter vin eller produsent"} value={query} onChange={(event) => setQuery(event.target.value)} aria-label={inventoryTab === "available" ? "Søk etter vin, produsent, land, region eller drue" : "Søk etter vin eller produsent"} /></div>
 
       {inventoryTab === "available" ? (
         <>
           <div className="filter-row">
             <label>Status<select value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">Alle statuser</option>{Object.entries(statusCopy).map(([value, copy]) => <option key={value} value={value}>{copy.label}</option>)}</select><ChevronDown /></label>
             <label>Type<select value={type} onChange={(event) => setType(event.target.value)}><option value="all">Alle typer</option>{Object.entries(wineTypeCopy).map(([value, copy]) => <option key={value} value={value}>{copy}</option>)}</select><ChevronDown /></label>
+            <label>Land<select value={country} onChange={(event) => { setCountry(event.target.value); setRegion("all"); }}><option value="all">Alle land</option>{countries.map((item) => <option key={item} value={item}>{item}</option>)}</select><ChevronDown /></label>
+            <label>Region<select value={region} onChange={(event) => setRegion(event.target.value)}><option value="all">Alle regioner</option>{regions.map((item) => <option key={item} value={item}>{item}</option>)}</select><ChevronDown /></label>
+            <label>Drue<select value={grape} onChange={(event) => setGrape(event.target.value)}><option value="all">Alle druer</option>{grapes.map((item) => <option key={item} value={item}>{item}</option>)}</select><ChevronDown /></label>
             <label>Samling<select value={tag} onChange={(event) => setTag(event.target.value)}><option value="all">Alle samlinger</option>{data.tags.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><ChevronDown /></label>
-            <label>Sorter<select value={sort} onChange={(event) => setSort(event.target.value)}><option value="drinkEnd">Siste drikkeår</option><option value="name">Navn</option><option value="vintage">Årgang</option><option value="recent">Nylig registrert</option></select><ChevronDown /></label>
+            <label>Sorter<select value={sort} onChange={(event) => setSort(event.target.value as WineSort)}><option value="priority">Anbefalt rekkefølge</option><option value="drinkEnd">Siste drikkeår</option><option value="name">Navn A–Å</option><option value="producer">Produsent A–Å</option><option value="country">Land A–Å</option><option value="region">Region A–Å</option><option value="grape">Drue A–Å</option><option value="type">Vintype A–Å</option><option value="vintageDesc">Årgang – nyeste først</option><option value="vintageAsc">Årgang – eldste først</option><option value="countDesc">Flest flasker</option><option value="recent">Nylig registrert</option></select><ChevronDown /></label>
           </div>
-          <p className="result-count">{filtered.length} {filtered.length === 1 ? "vin" : "viner"}</p>
-          {filtered.length ? <div className="wine-list">{filtered.map((wine) => <WineCard key={wine.vintageId} wine={wine} onOpen={() => onOpen(wine)} onDrink={() => onDrink(wine)} />)}</div> : <EmptyState icon={<PackageOpen />} title="Ingen viner passer filtrene" text="Juster søket eller nullstill filtrene." action={<button className="secondary-button" onClick={() => { setQuery(""); setStatus("all"); setType("all"); setTag("all"); }}>Nullstill filtre</button>} />}
+          <div className="result-summary"><p className="result-count">{filtered.length} {filtered.length === 1 ? "vin" : "viner"}</p>{hasActiveFilters && <button className="text-button" type="button" onClick={resetFilters}><RotateCcw /> Nullstill filtre</button>}</div>
+          {filtered.length ? <div className="wine-list">{filtered.map((wine) => <WineCard key={wine.vintageId} wine={wine} onOpen={() => onOpen(wine)} onDrink={() => onDrink(wine)} />)}</div> : <EmptyState icon={<PackageOpen />} title="Ingen viner passer filtrene" text="Juster søket eller nullstill filtrene." action={<button className="secondary-button" onClick={resetFilters}>Nullstill filtre</button>} />}
         </>
       ) : (
         <>
