@@ -112,7 +112,7 @@ export async function POST(request: Request) {
       const region = text(body.region, 100) || null;
       const grapes = parseStringList(body.grapes);
       const imageUrl = text(body.imageUrl, 500) || null;
-      const dataSource = ["open_food_facts", "local_sample"].includes(text(body.dataSource, 30))
+      const dataSource = ["open_food_facts", "upcitemdb", "local_sample"].includes(text(body.dataSource, 30))
         ? text(body.dataSource, 30)
         : "manual";
       const sourceUrl = text(body.sourceUrl, 500) || null;

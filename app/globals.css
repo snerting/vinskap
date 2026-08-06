@@ -405,6 +405,9 @@ select { appearance: none; padding-right: 36px; }
 .scan-step .button-row { justify-content: center; }
 .scan-loading > svg { width: 48px; height: 48px; margin: 0 auto 22px; color: var(--wine); }
 .scan-result, .scan-form { padding: 20px; }
+.scan-code-readout { width: 100%; margin: 14px 0 18px; }
+.scan-code-readout b { font-size: 1rem; font-variant-numeric: tabular-nums; letter-spacing: .08em; overflow-wrap: anywhere; }
+.scan-step .scan-code-readout { max-width: 430px; margin: 0 auto 22px; text-align: left; }
 .found-banner { display: flex; align-items: center; gap: 13px; padding: 16px; border-radius: 17px; background: var(--sage-soft); color: #425940; }
 .found-banner > svg { width: 28px; height: 28px; }
 .found-banner > span { display: grid; gap: 3px; }

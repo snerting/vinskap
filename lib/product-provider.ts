@@ -9,7 +9,7 @@ export type ProductSuggestion = {
   region: string;
   grapes: string[];
   imageUrl: string | null;
-  source: "open_food_facts" | "local_sample";
+  source: "open_food_facts" | "upcitemdb" | "local_sample";
   sourceLabel: string;
   sourceUrl: string | null;
   external: boolean;
@@ -158,4 +158,110 @@ export class OpenFoodFactsProvider implements ProductProvider {
   }
 }
 
-export const productProvider: ProductProvider = new OpenFoodFactsProvider();
+export class UpcItemDbProvider implements ProductProvider {
+  readonly name = "upcitemdb";
+
+  async lookup(rawBarcode: string): Promise<ProductLookup> {
+    const barcode = normalizeBarcode(rawBarcode);
+    if (!barcode) return { kind: "not_found", message: "Strekkoden er ugyldig." };
+
+    try {
+      const response = await fetch(
+        `https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(barcode)}`,
+        {
+          headers: { Accept: "application/json" },
+          signal: AbortSignal.timeout(6500),
+        },
+      );
+
+      if (response.status === 404) {
+        return { kind: "not_found", message: "Produktet finnes ikke hos UPCitemdb." };
+      }
+      if (response.status === 429 || response.status === 503) {
+        const retryAfter = Number(response.headers.get("retry-after"));
+        return {
+          kind: "unavailable",
+          message: response.status === 429
+            ? "Gratisgrensen hos UPCitemdb er nådd. Du kan registrere vinen manuelt."
+            : "UPCitemdb er midlertidig utilgjengelig. Du kan registrere vinen manuelt.",
+          retryAfter: Number.isFinite(retryAfter) ? retryAfter : undefined,
+        };
+      }
+      if (!response.ok) throw new Error(`UPCitemdb svarte ${response.status}`);
+
+      const payload = (await response.json()) as {
+        items?: Array<{
+          title?: unknown;
+          brand?: unknown;
+          category?: unknown;
+        }>;
+      };
+      const item = payload.items?.[0];
+      if (!item) return { kind: "not_found", message: "Produktet finnes ikke hos UPCitemdb." };
+
+      const name = typeof item.title === "string" ? item.title.trim() : "";
+      if (!name) return { kind: "not_found", message: "Produktet mangler et brukbart navn hos UPCitemdb." };
+
+      const producer = typeof item.brand === "string" ? item.brand.trim() : "";
+      const category = typeof item.category === "string" ? item.category.trim() : "";
+      return {
+        kind: "found",
+        product: {
+          barcode,
+          name,
+          producer,
+          wineType: inferWineType([category, name]),
+          country: "",
+          region: "",
+          grapes: [],
+          imageUrl: null,
+          source: "upcitemdb",
+          sourceLabel: "UPCitemdb",
+          sourceUrl: null,
+          external: true,
+        },
+      };
+    } catch {
+      return {
+        kind: "unavailable",
+        message: "UPCitemdb er utilgjengelig. Du kan registrere vinen manuelt.",
+      };
+    }
+  }
+}
+
+export class FallbackProductProvider implements ProductProvider {
+  readonly name = "open_food_facts_then_upcitemdb";
+
+  constructor(
+    private readonly primary: ProductProvider,
+    private readonly fallback: ProductProvider,
+  ) {}
+
+  async lookup(barcode: string): Promise<ProductLookup> {
+    const primaryResult = await this.primary.lookup(barcode);
+    if (primaryResult.kind === "found") return primaryResult;
+
+    const fallbackResult = await this.fallback.lookup(barcode);
+    if (fallbackResult.kind === "found") return fallbackResult;
+
+    if (primaryResult.kind === "not_found" && fallbackResult.kind === "not_found") {
+      return {
+        kind: "not_found",
+        message: "Produktet finnes verken hos Open Food Facts eller UPCitemdb. Du kan registrere vinen manuelt.",
+      };
+    }
+
+    if (fallbackResult.kind === "unavailable") return fallbackResult;
+    return {
+      kind: "unavailable",
+      message: "UPCitemdb fant ikke produktet, og Open Food Facts var utilgjengelig. Du kan registrere vinen manuelt.",
+      retryAfter: primaryResult.kind === "unavailable" ? primaryResult.retryAfter : undefined,
+    };
+  }
+}
+
+export const productProvider: ProductProvider = new FallbackProductProvider(
+  new OpenFoodFactsProvider(),
+  new UpcItemDbProvider(),
+);
