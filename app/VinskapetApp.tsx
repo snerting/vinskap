@@ -51,7 +51,7 @@ type Theme = "light" | "dark";
 type WineSort = "priority" | "drinkEnd" | "name" | "producer" | "country" | "region" | "grape" | "type" | "vintageDesc" | "vintageAsc" | "countDesc" | "recent";
 
 type AppUser = { id: string; email: string; displayName: string; isDemo: boolean };
-type Cellar = { id: string; name: string };
+type Cellar = { id: string; name: string; createdBy: string; membershipRole: string; role: string; joinedAt: string };
 type Member = { id: string; email: string; displayName: string; joinedAt: string };
 type Tag = { id: string; name: string; color: string; wineCount: number };
 
@@ -132,6 +132,8 @@ type ProductSuggestion = {
   sourceUrl: string | null;
   external: boolean;
 };
+
+const ACTIVE_CELLAR_STORAGE_KEY = "vinskapet-active-cellar";
 
 type SuggestionLookup = {
   kind: "suggestion";
@@ -304,21 +306,49 @@ export default function VinskapetApp() {
   const [detailWine, setDetailWine] = useState<Wine | null>(null);
   const [ratingItem, setRatingItem] = useState<Consumption | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [newCellarOpen, setNewCellarOpen] = useState(false);
   const [toast, setToast] = useState<{ message: string; undoId?: string } | null>(null);
+  const activeCellarIdRef = useRef<string | null>(null);
+  const loadSequenceRef = useRef(0);
 
-  const load = useCallback(async (quiet = false) => {
+  const load = useCallback(async (quiet = false, requestedCellarId?: string | null) => {
+    const sequence = ++loadSequenceRef.current;
     if (quiet) setSyncing(true); else setLoading(true);
     try {
-      const next = await parseResponse<AppData>(await fetch("/api/bootstrap", { cache: "no-store" }));
+      const savedCellarId = typeof window !== "undefined" ? window.localStorage.getItem(ACTIVE_CELLAR_STORAGE_KEY) : null;
+      const cellarId = requestedCellarId ?? activeCellarIdRef.current ?? savedCellarId;
+      if (requestedCellarId) {
+        activeCellarIdRef.current = requestedCellarId;
+        window.localStorage.setItem(ACTIVE_CELLAR_STORAGE_KEY, requestedCellarId);
+      }
+      const url = cellarId ? `/api/bootstrap?cellar=${encodeURIComponent(cellarId)}` : "/api/bootstrap";
+      const next = await parseResponse<AppData>(await fetch(url, { cache: "no-store" }));
+      if (sequence !== loadSequenceRef.current) return;
+      activeCellarIdRef.current = next.cellar?.id ?? null;
+      if (next.cellar) window.localStorage.setItem(ACTIVE_CELLAR_STORAGE_KEY, next.cellar.id);
+      else window.localStorage.removeItem(ACTIVE_CELLAR_STORAGE_KEY);
       setData(next);
       setError(null);
     } catch (caught) {
+      if (sequence !== loadSequenceRef.current) return;
       setError(caught instanceof Error ? caught.message : "Kunne ikke hente vinskapet.");
     } finally {
-      setLoading(false);
-      setSyncing(false);
+      if (sequence === loadSequenceRef.current) {
+        setLoading(false);
+        setSyncing(false);
+      }
     }
   }, []);
+
+  const switchCellar = useCallback(async (cellarId: string, announce = true) => {
+    if (!cellarId || cellarId === data?.cellar?.id) return;
+    const cellarName = data?.cellars.find((cellar) => cellar.id === cellarId)?.name;
+    setDetailWine(null);
+    setRatingItem(null);
+    setScannerOpen(false);
+    await load(true, cellarId);
+    if (announce) setToast({ message: cellarName ? `Byttet til ${cellarName}.` : "Vinskapet er åpnet." });
+  }, [data?.cellar?.id, data?.cellars, load]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -357,14 +387,14 @@ export default function VinskapetApp() {
     if (!invite) return;
     void (async () => {
       try {
-        await parseResponse(await fetch("/api/actions", {
+        const result = await parseResponse<{ cellarId: string }>(await fetch("/api/actions", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ action: "acceptInvite", token: invite }),
         }));
         window.history.replaceState({}, "", "/");
         setToast({ message: "Du er nå med i det delte vinskapet." });
-        await load();
+        await load(true, result.cellarId);
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : "Invitasjonen kunne ikke brukes.");
       }
@@ -452,7 +482,7 @@ export default function VinskapetApp() {
   }
 
   if (!data.cellar) {
-    return <CreateCellar user={data.user} action={action} onDone={() => void load()} />;
+    return <CreateCellar user={data.user} action={action} onDone={(cellarId) => void load(false, cellarId)} />;
   }
 
   const openScanner = () => setScannerOpen(true);
@@ -473,7 +503,7 @@ export default function VinskapetApp() {
       <a className="skip-link" href="#main-content">Hopp til innhold</a>
       <aside className="desktop-sidebar" aria-label="Hovednavigasjon">
         <div className="brand-lockup"><span className="brand-mark"><WineIcon aria-hidden="true" /></span><b>Vinskapet</b></div>
-        <p className="cellar-label">{data.cellar.name}</p>
+        <CellarSelector data={data} onSelect={(cellarId) => void switchCellar(cellarId)} disabled={syncing} />
         <nav aria-label="Hovedmeny">
           {navItems.map((item) => (
             <button key={item.id} type="button" className={tab === item.id ? "active" : ""} onClick={() => selectTab(item.id)}>
@@ -490,7 +520,10 @@ export default function VinskapetApp() {
       <div className="app-column">
         {offline && <div className="offline-banner" role="status"><WifiOff aria-hidden="true" /> Du er frakoblet. Innholdet kan være utdatert.</div>}
         <header className="mobile-topbar">
-          <div className="brand-lockup"><span className="brand-mark"><WineIcon aria-hidden="true" /></span><b>Vinskapet</b></div>
+          <div className="mobile-cellar-context">
+            <span className="brand-mark"><WineIcon aria-hidden="true" /></span>
+            <CellarSelector data={data} onSelect={(cellarId) => void switchCellar(cellarId)} disabled={syncing} compact />
+          </div>
           <div className="topbar-actions">
             <button className="icon-button" type="button" onClick={() => chooseTheme(theme === "light" ? "dark" : "light")} aria-label={theme === "light" ? "Bruk mørkt tema" : "Bruk lyst tema"}>
               {theme === "light" ? <Moon aria-hidden="true" /> : <Sun aria-hidden="true" />}
@@ -515,7 +548,17 @@ export default function VinskapetApp() {
             />
           )}
           {tab === "collections" && <CollectionsScreen data={data} action={action} refresh={load} onOpen={setDetailWine} />}
-          {tab === "profile" && <ProfileScreen data={data} action={action} theme={theme} setTheme={chooseTheme} />}
+          {tab === "profile" && (
+            <ProfileScreen
+              data={data}
+              action={action}
+              theme={theme}
+              setTheme={chooseTheme}
+              onSwitch={switchCellar}
+              onCreate={() => setNewCellarOpen(true)}
+              switching={syncing}
+            />
+          )}
         </main>
 
         <nav className="mobile-nav" aria-label="Hovednavigasjon">
@@ -544,6 +587,18 @@ export default function VinskapetApp() {
         />
       )}
       {ratingItem && <RatingDialog item={ratingItem} action={action} refresh={load} onClose={() => setRatingItem(null)} />}
+      {newCellarOpen && (
+        <NewCellarDialog
+          user={data.user}
+          action={action}
+          onClose={() => setNewCellarOpen(false)}
+          onCreated={(cellarId) => {
+            setNewCellarOpen(false);
+            void switchCellar(cellarId, false);
+            setToast({ message: "Det nye vinskapet er klart." });
+          }}
+        />
+      )}
       {scannerOpen && (
         <ScanDialog
           cellarId={data.cellar.id}
@@ -566,14 +621,38 @@ export default function VinskapetApp() {
   );
 }
 
-function CreateCellar({ user, action, onDone }: { user: AppUser; action: <T>(payload: Record<string, unknown>) => Promise<T>; onDone: () => void }) {
+function CellarSelector({ data, onSelect, disabled, compact = false }: { data: AppData; onSelect: (cellarId: string) => void; disabled?: boolean; compact?: boolean }) {
+  return (
+    <label className={`cellar-selector ${compact ? "cellar-selector--compact" : ""}`}>
+      <span>{compact ? "Aktivt vinskap" : "Dine vinskap"}</span>
+      <span className="cellar-selector__control">
+        <select
+          value={data.cellar?.id ?? ""}
+          onChange={(event) => onSelect(event.target.value)}
+          disabled={disabled}
+          aria-label="Velg aktivt vinskap"
+        >
+          {data.cellars.map((cellar) => (
+            <option key={cellar.id} value={cellar.id}>{cellar.name} · {cellar.role === "owner" ? "Eier" : "Delt"}</option>
+          ))}
+        </select>
+        <ChevronDown aria-hidden="true" />
+      </span>
+    </label>
+  );
+}
+
+function CreateCellar({ user, action, onDone }: { user: AppUser; action: <T>(payload: Record<string, unknown>) => Promise<T>; onDone: (cellarId: string) => void }) {
   const [name, setName] = useState(`${firstName(user.displayName)}s vinskap`);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true); setError(null);
-    try { await action({ action: "createCellar", name }); onDone(); }
+    try {
+      const result = await action<{ cellarId: string }>({ action: "createCellar", name });
+      onDone(result.cellarId);
+    }
     catch (caught) { setError(caught instanceof Error ? caught.message : "Kunne ikke opprette vinskapet."); }
     finally { setBusy(false); }
   };
@@ -589,6 +668,37 @@ function CreateCellar({ user, action, onDone }: { user: AppUser; action: <T>(pay
         <button className="primary-button" disabled={busy || !name.trim()}>{busy ? <LoaderCircle className="spin" /> : <ChevronRight />} Opprett vinskap</button>
       </form>
     </main>
+  );
+}
+
+function NewCellarDialog({ user, action, onCreated, onClose }: { user: AppUser; action: <T>(payload: Record<string, unknown>) => Promise<T>; onCreated: (cellarId: string) => void; onClose: () => void }) {
+  const [name, setName] = useState(`${firstName(user.displayName)}s nye vinskap`);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true); setError(null);
+    try {
+      const result = await action<{ cellarId: string }>({ action: "createCellar", name });
+      onCreated(result.cellarId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Kunne ikke opprette vinskapet.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title="Opprett nytt vinskap" onClose={onClose} className="new-cellar-modal">
+      <form className="new-cellar-form" onSubmit={submit}>
+        <p>Det nye vinskapet holdes adskilt fra de andre. Du kan invitere medlemmer etterpå.</p>
+        <label>Navn på vinskapet<input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} /></label>
+        {error && <p className="form-error"><AlertTriangle aria-hidden="true" />{error}</p>}
+        <div className="button-row">
+          <button className="secondary-button" type="button" onClick={onClose}>Avbryt</button>
+          <button className="primary-button" disabled={busy || !name.trim()}>{busy ? <LoaderCircle className="spin" /> : <Plus />} Opprett vinskap</button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -772,7 +882,7 @@ function CollectionsScreen({ data, action, refresh, onOpen }: { data: AppData; a
   );
 }
 
-function ProfileScreen({ data, action, theme, setTheme }: { data: AppData; action: <T>(payload: Record<string, unknown>) => Promise<T>; theme: Theme; setTheme: (theme: Theme) => void }) {
+function ProfileScreen({ data, action, theme, setTheme, onSwitch, onCreate, switching }: { data: AppData; action: <T>(payload: Record<string, unknown>) => Promise<T>; theme: Theme; setTheme: (theme: Theme) => void; onSwitch: (cellarId: string) => Promise<void>; onCreate: () => void; switching: boolean }) {
   const [email, setEmail] = useState("");
   const [inviteLink, setInviteLink] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -790,8 +900,25 @@ function ProfileScreen({ data, action, theme, setTheme }: { data: AppData; actio
       <header className="page-heading"><div><span className="eyebrow">Konto og deling</span><h1>Profil</h1><p>Administrer husstanden og den sikre tilgangen.</p></div></header>
       <div className="profile-grid">
         <section className="profile-card account-card"><span className="large-avatar">{data.user.displayName.slice(0, 1).toUpperCase()}</span><div><span className="eyebrow">Din konto</span><h2>{data.user.displayName}</h2><p>{data.user.email}</p>{data.user.isDemo && <span className="demo-badge">Lokal demonstrasjon</span>}</div><a className="secondary-button" href="/signout-with-chatgpt?return_to=%2F">Logg ut</a></section>
+        <section className="profile-card cellars-card">
+          <div className="card-title"><span><WineIcon /></span><div><span className="eyebrow">Dine vinskap</span><h2>Velg eller opprett vinskap</h2></div></div>
+          <p>Hvert vinskap har egen beholdning, historikk og medlemmer.</p>
+          <div className="cellar-list" role="list" aria-label="Vinskap du har tilgang til">
+            {data.cellars.map((cellar) => {
+              const selected = cellar.id === data.cellar?.id;
+              return (
+                <button key={cellar.id} type="button" className={selected ? "selected" : ""} onClick={() => void onSwitch(cellar.id)} disabled={switching} aria-pressed={selected}>
+                  <span className="cellar-list__icon"><WineIcon /></span>
+                  <span><b>{cellar.name}</b><small>{cellar.role === "owner" ? "Du eier dette vinskapet" : "Delt med deg"}</small></span>
+                  {selected ? <Check aria-label="Aktivt vinskap" /> : <ChevronRight aria-hidden="true" />}
+                </button>
+              );
+            })}
+          </div>
+          <button className="secondary-button cellar-create-button" type="button" onClick={onCreate}><Plus /> Opprett nytt vinskap</button>
+        </section>
         <section className="profile-card theme-card"><div className="card-title"><span>{theme === "dark" ? <Moon /> : <Sun />}</span><div><span className="eyebrow">Utseende</span><h2>Velg tema</h2></div></div><div className="theme-choice" role="group" aria-label="Velg lyst eller mørkt tema"><button type="button" className={theme === "light" ? "selected" : ""} aria-pressed={theme === "light"} onClick={() => setTheme("light")}><Sun /><span><b>Lyst</b><small>Rolig og luftig</small></span>{theme === "light" && <Check />}</button><button type="button" className={theme === "dark" ? "selected" : ""} aria-pressed={theme === "dark"} onClick={() => setTheme("dark")}><Moon /><span><b>Mørkt</b><small>Behagelig i dempet lys</small></span>{theme === "dark" && <Check />}</button></div></section>
-        <section className="profile-card"><div className="card-title"><span><UsersRound /></span><div><span className="eyebrow">Delt vinskap</span><h2>{data.cellar?.name}</h2></div></div><div className="member-list">{data.members.map((member) => <div key={member.id}><span className="avatar">{member.displayName.slice(0, 1).toUpperCase()}</span><span><b>{member.displayName}</b><small>{member.email}</small></span>{member.id === data.user.id && <em>Deg</em>}</div>)}</div></section>
+        <section className="profile-card"><div className="card-title"><span><UsersRound /></span><div><span className="eyebrow">Aktivt vinskap</span><h2>{data.cellar?.name}</h2></div></div><div className="member-list">{data.members.map((member) => <div key={member.id}><span className="avatar">{member.displayName.slice(0, 1).toUpperCase()}</span><span><b>{member.displayName}</b><small>{member.email}</small></span>{member.id === data.user.id && <em>Deg</em>}</div>)}</div></section>
         <section className="profile-card invite-card"><div className="card-title"><span><Share2 /></span><div><span className="eyebrow">Inviter et medlem</span><h2>Del vinskapet</h2></div></div><p>Lenken er gyldig i syv dager og kan bare brukes av e-postadressen du oppgir.</p><form onSubmit={createInvite}><label>E-postadresse<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="navn@eksempel.no" required /></label><button className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Share2 />} Lag sikker invitasjon</button></form>{inviteLink && <div className="invite-link" role="status"><CircleCheck /><span><b>Invitasjonen er klar</b><small>Send lenken trygt til {email}.</small></span><button className="secondary-button" onClick={copy}>{copied ? <Check /> : <Copy />}{copied ? "Kopiert" : "Kopier"}</button></div>}</section>
         <section className="profile-card data-card"><div className="card-title"><span><RefreshCw /></span><div><span className="eyebrow">Synkronisering</span><h2>Alt er oppdatert</h2></div></div><p>Endringer blir bekreftet i databasen før de vises som lagret, og hentes automatisk når appen er aktiv.</p><small>Sist oppdatert {data.syncedAt ? displayDate(data.syncedAt) : "nå"}</small></section>
       </div>

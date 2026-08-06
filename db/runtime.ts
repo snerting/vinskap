@@ -167,7 +167,7 @@ export async function seedDemoCellar(database: D1Database, userId: string): Prom
 
   const statements: D1PreparedStatement[] = [
     database.prepare("INSERT OR IGNORE INTO cellars (id, name, created_by) VALUES (?, ?, ?)").bind(cellarId, "Hjemme hos Berg", userId),
-    database.prepare("INSERT OR IGNORE INTO memberships (cellar_id, user_id) VALUES (?, ?)").bind(cellarId, userId),
+    database.prepare("INSERT OR IGNORE INTO memberships (cellar_id, user_id, role) VALUES (?, ?, 'owner')").bind(cellarId, userId),
   ];
 
   for (const product of products) {

@@ -26,6 +26,24 @@ test("same barcode supports multiple vintages without cross-cellar leakage", asy
   db.close();
 });
 
+test("a user can own one cellar and be a member of another", async () => {
+  const db = await database();
+  db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A'),('u2','b@example.no','B')");
+  db.run("INSERT INTO cellars (id,name,created_by) VALUES ('c1','A sitt','u1'),('c2','B sitt','u2')");
+  db.run("INSERT INTO memberships (cellar_id,user_id,role) VALUES ('c1','u1','owner'),('c2','u2','owner'),('c1','u2','member')");
+
+  const accessible = db.exec(`SELECT c.id, c.name,
+    CASE WHEN c.created_by = 'u2' THEN 'owner' ELSE m.role END AS access
+    FROM memberships m JOIN cellars c ON c.id = m.cellar_id
+    WHERE m.user_id = 'u2' ORDER BY c.id`)[0].values;
+
+  assert.deepEqual(accessible, [
+    ["c1", "A sitt", "member"],
+    ["c2", "B sitt", "owner"],
+  ]);
+  db.close();
+});
+
 test("conditional drink operation consumes exactly one and never goes negative", async () => {
   const db = await database();
   db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A')");

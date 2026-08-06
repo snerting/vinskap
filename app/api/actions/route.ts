@@ -57,7 +57,7 @@ export async function POST(request: Request) {
       const cellarId = crypto.randomUUID();
       await database.batch([
         database.prepare("INSERT INTO cellars (id, name, created_by) VALUES (?, ?, ?)").bind(cellarId, name, user.userId),
-        database.prepare("INSERT INTO memberships (cellar_id, user_id) VALUES (?, ?)").bind(cellarId, user.userId),
+        database.prepare("INSERT INTO memberships (cellar_id, user_id, role) VALUES (?, ?, 'owner')").bind(cellarId, user.userId),
       ]);
       return Response.json({ ok: true, cellarId }, { status: 201 });
     }

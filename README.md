@@ -34,6 +34,7 @@ npm run build
 - **Database:** Cloudflare D1 (relasjonell SQLite) med Drizzle-skjema og versjonert migrasjon i `drizzle/`.
 - **Autentisering:** Hosted Sign in with ChatGPT/SIWC. Serveren stoler bare på de plattformsignerte brukerheaderne. Lokal demobruker aktiveres kun utenfor produksjon.
 - **Autorisasjon:** Hver privat lesing og skriving avgrenser på `cellar_id` og verifiserer medlemskap på serveren. Produkter er også knyttet til et vinskap, slik at brukerrettelser ikke lekker til andre husstander.
+- **Flere vinskap:** En bruker kan eie flere vinskap og samtidig være medlem av andres. Aktivt vinskap kan byttes i appen og huskes på enheten.
 - **Skanning:** `@zxing/browser` bruker mobilkameraet. Manuell strekkode er alltid tilgjengelig ved avvist tillatelse, ugyldig kode eller manglende kamera.
 - **PWA:** Manifest, maskable ikoner, service worker og en ærlig frakoblet-side. API-svar og private HTML-sider caches ikke av service workeren.
 - **Synkronisering:** Bekreftede mutasjoner henter ny tilstand umiddelbart. Aktive klienter oppdaterer i tillegg ved synlighetsendring og hvert 30. sekund.
