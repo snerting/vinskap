@@ -504,8 +504,13 @@ export default function VinskapetApp() {
       <aside className="desktop-sidebar" aria-label="Hovednavigasjon">
         <div className="brand-lockup"><span className="brand-mark"><WineIcon aria-hidden="true" /></span><b>Vinskapet</b></div>
         <CellarSelector data={data} onSelect={(cellarId) => void switchCellar(cellarId)} disabled={syncing} />
+        <button className="sidebar-scan-action" type="button" onClick={openScanner}>
+          <span className="sidebar-scan-action__icon"><ScanLine aria-hidden="true" /></span>
+          <span className="sidebar-scan-action__copy"><b>Skann flaske</b><small>Åpner kamera</small></span>
+          <ChevronRight aria-hidden="true" />
+        </button>
         <nav aria-label="Hovedmeny">
-          {navItems.map((item) => (
+          {navItems.filter((item) => item.id !== "scan").map((item) => (
             <button key={item.id} type="button" className={tab === item.id ? "active" : ""} onClick={() => selectTab(item.id)}>
               {item.icon}<span>{item.label}</span>
             </button>
