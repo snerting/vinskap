@@ -253,44 +253,96 @@ export async function POST(request: Request) {
 
     if (action === "createTag") {
       const name = required(body.name, "Navn", 60);
+      const existing = await database.prepare("SELECT id FROM tags WHERE cellar_id = ? AND name = ? COLLATE NOCASE LIMIT 1")
+        .bind(cellarId, name).first();
+      if (existing) fail("En merkelapp med dette navnet finnes allerede.", 409);
       const tagId = crypto.randomUUID();
       try {
         await database.prepare("INSERT INTO tags (id, cellar_id, name, color) VALUES (?, ?, ?, ?)")
           .bind(tagId, cellarId, name, text(body.color, 20) || "burgundy")
           .run();
       } catch {
-        fail("En samling med dette navnet finnes allerede.", 409);
+        fail("En merkelapp med dette navnet finnes allerede.", 409);
       }
       return Response.json({ ok: true, tagId }, { status: 201 });
     }
 
-    if (action === "renameTag") {
-      const tagId = required(body.tagId, "Samling", 80);
+    if (action === "assignTag") {
+      const vintageId = required(body.vintageId, "Vin", 80);
       const name = required(body.name, "Navn", 60);
+      const wine = await database.prepare(`SELECT 1 AS found FROM bottles
+        WHERE vintage_id = ? AND cellar_id = ? LIMIT 1`).bind(vintageId, cellarId).first();
+      if (!wine) fail("Vinen finnes ikke.", 404);
+
+      let tag = await database.prepare("SELECT id FROM tags WHERE cellar_id = ? AND name = ? COLLATE NOCASE LIMIT 1")
+        .bind(cellarId, name).first<{ id: string }>();
+      let created = false;
+      if (!tag) {
+        const tagId = crypto.randomUUID();
+        try {
+          await database.prepare("INSERT INTO tags (id, cellar_id, name, color) VALUES (?, ?, ?, 'burgundy')")
+            .bind(tagId, cellarId, name).run();
+          tag = { id: tagId };
+          created = true;
+        } catch {
+          tag = await database.prepare("SELECT id FROM tags WHERE cellar_id = ? AND name = ? COLLATE NOCASE LIMIT 1")
+            .bind(cellarId, name).first<{ id: string }>();
+        }
+      }
+      if (!tag) fail("Merkelappen kunne ikke lagres.", 500);
+      await database.prepare("INSERT OR IGNORE INTO wine_tags (vintage_id, tag_id) VALUES (?, ?)")
+        .bind(vintageId, tag.id).run();
+      return Response.json({ ok: true, tagId: tag.id, created }, { status: created ? 201 : 200 });
+    }
+
+    if (action === "renameTag") {
+      const tagId = required(body.tagId, "Merkelapp", 80);
+      const name = required(body.name, "Navn", 60);
+      const existing = await database.prepare("SELECT id FROM tags WHERE cellar_id = ? AND id != ? AND name = ? COLLATE NOCASE LIMIT 1")
+        .bind(cellarId, tagId, name).first();
+      if (existing) fail("En merkelapp med dette navnet finnes allerede.", 409);
       const result = await database.prepare("UPDATE tags SET name = ? WHERE id = ? AND cellar_id = ?")
         .bind(name, tagId, cellarId)
         .run();
-      if (Number(result.meta?.changes ?? 0) !== 1) fail("Samlingen finnes ikke.", 404);
+      if (Number(result.meta?.changes ?? 0) !== 1) fail("Merkelappen finnes ikke.", 404);
       return Response.json({ ok: true });
     }
 
+    if (action === "mergeTags") {
+      const sourceTagId = required(body.sourceTagId, "Merkelapp", 80);
+      const targetTagId = required(body.targetTagId, "Merkelapp", 80);
+      if (sourceTagId === targetTagId) fail("Velg to forskjellige merkelapper.");
+      const [sourceTag, targetTag] = await Promise.all([
+        database.prepare("SELECT id FROM tags WHERE id = ? AND cellar_id = ?").bind(sourceTagId, cellarId).first(),
+        database.prepare("SELECT id FROM tags WHERE id = ? AND cellar_id = ?").bind(targetTagId, cellarId).first(),
+      ]);
+      if (!sourceTag || !targetTag) fail("En av merkelappene finnes ikke.", 404);
+      await database.batch([
+        database.prepare(`INSERT OR IGNORE INTO wine_tags (vintage_id, tag_id)
+          SELECT vintage_id, ? FROM wine_tags WHERE tag_id = ?`).bind(targetTagId, sourceTagId),
+        database.prepare("DELETE FROM wine_tags WHERE tag_id = ?").bind(sourceTagId),
+        database.prepare("DELETE FROM tags WHERE id = ? AND cellar_id = ?").bind(sourceTagId, cellarId),
+      ]);
+      return Response.json({ ok: true, tagId: targetTagId });
+    }
+
     if (action === "deleteTag") {
-      const tagId = required(body.tagId, "Samling", 80);
+      const tagId = required(body.tagId, "Merkelapp", 80);
       const result = await database.prepare("DELETE FROM tags WHERE id = ? AND cellar_id = ?")
         .bind(tagId, cellarId)
         .run();
-      if (Number(result.meta?.changes ?? 0) !== 1) fail("Samlingen finnes ikke.", 404);
+      if (Number(result.meta?.changes ?? 0) !== 1) fail("Merkelappen finnes ikke.", 404);
       return Response.json({ ok: true });
     }
 
     if (action === "toggleTag") {
-      const tagId = required(body.tagId, "Samling", 80);
+      const tagId = required(body.tagId, "Merkelapp", 80);
       const vintageId = required(body.vintageId, "Vin", 80);
       const [tag, wine] = await Promise.all([
         database.prepare("SELECT 1 AS found FROM tags WHERE id = ? AND cellar_id = ?").bind(tagId, cellarId).first(),
         database.prepare(`SELECT 1 AS found FROM bottles WHERE vintage_id = ? AND cellar_id = ? LIMIT 1`).bind(vintageId, cellarId).first(),
       ]);
-      if (!tag || !wine) fail("Vinen eller samlingen finnes ikke.", 404);
+      if (!tag || !wine) fail("Vinen eller merkelappen finnes ikke.", 404);
       const assigned = await database.prepare("SELECT 1 AS found FROM wine_tags WHERE vintage_id = ? AND tag_id = ?")
         .bind(vintageId, tagId).first();
       if (assigned) {
