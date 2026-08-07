@@ -1,6 +1,7 @@
 import { productProvider } from "@/lib/product-provider";
 import { normalizeBarcode } from "@/lib/wine-logic";
 import { ensureAppUser, getAppUser, jsonError, requireMember } from "@/lib/server-auth";
+import { WINE_IDENTIFICATION_PROMPT_VERSION, WINE_IDENTIFICATION_SCHEMA_VERSION, normalizeWineIdentification } from "@/lib/wine-identification";
 
 export const dynamic = "force-dynamic";
 
@@ -38,6 +39,29 @@ export async function GET(request: Request, context: { params: Promise<{ barcode
         },
         vintages: (vintages.results ?? []).map((vintage) => ({ ...vintage, availableCount: Number(vintage.availableCount ?? 0) })),
       });
+    }
+
+    const identificationCache = await database.prepare(`SELECT id, response_json AS responseJson,
+      model, used_fallback AS usedFallback FROM identification_runs
+      WHERE cellar_id = ? AND barcode = ? AND status = 'completed'
+        AND prompt_version = ? AND schema_version = ? AND expires_at > CURRENT_TIMESTAMP
+      ORDER BY completed_at DESC LIMIT 1`)
+      .bind(cellarId, barcode, WINE_IDENTIFICATION_PROMPT_VERSION, WINE_IDENTIFICATION_SCHEMA_VERSION)
+      .first<{ id: string; responseJson: string; model: string | null; usedFallback: number }>();
+    if (identificationCache) {
+      try {
+        const identification = await normalizeWineIdentification(JSON.parse(identificationCache.responseJson));
+        return Response.json({
+          kind: "identification",
+          runId: identificationCache.id,
+          identification,
+          cached: true,
+          model: identificationCache.model,
+          usedFallback: Boolean(identificationCache.usedFallback),
+        });
+      } catch {
+        // Ignore an obsolete or corrupted cached payload and continue to normal lookup.
+      }
     }
 
     const cached = await database.prepare(`SELECT payload_json AS payloadJson FROM product_lookup_cache

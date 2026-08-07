@@ -106,6 +106,74 @@ const SCHEMA_STATEMENTS = [
     fetched_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     expires_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS identification_runs (
+    id TEXT PRIMARY KEY NOT NULL,
+    cellar_id TEXT NOT NULL REFERENCES cellars(id) ON DELETE CASCADE,
+    requested_by TEXT NOT NULL REFERENCES users(id),
+    barcode TEXT NOT NULL,
+    image_set_hash TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    model TEXT,
+    fallback_model TEXT,
+    used_fallback INTEGER NOT NULL DEFAULT 0,
+    prompt_version TEXT NOT NULL,
+    schema_version TEXT NOT NULL,
+    response_json TEXT,
+    error_code TEXT,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    completed_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS label_images (
+    id TEXT PRIMARY KEY NOT NULL,
+    cellar_id TEXT NOT NULL REFERENCES cellars(id) ON DELETE CASCADE,
+    uploaded_by TEXT NOT NULL REFERENCES users(id),
+    analysis_run_id TEXT REFERENCES identification_runs(id) ON DELETE SET NULL,
+    barcode TEXT NOT NULL,
+    r2_key TEXT NOT NULL UNIQUE,
+    label_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    mime_type TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    width INTEGER,
+    height INTEGER,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS identification_candidates (
+    id TEXT PRIMARY KEY NOT NULL,
+    run_id TEXT NOT NULL REFERENCES identification_runs(id) ON DELETE CASCADE,
+    candidate_id TEXT NOT NULL,
+    ordinal INTEGER NOT NULL,
+    producer TEXT,
+    name TEXT,
+    vintage_year INTEGER,
+    confidence TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS identification_sources (
+    id TEXT PRIMARY KEY NOT NULL,
+    run_id TEXT NOT NULL REFERENCES identification_runs(id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL,
+    url TEXT NOT NULL,
+    title TEXT NOT NULL,
+    publisher TEXT,
+    retrieved_at TEXT NOT NULL,
+    source_type TEXT NOT NULL,
+    supports_fields_json TEXT NOT NULL DEFAULT '[]'
+  )`,
+  `CREATE TABLE IF NOT EXISTS identification_confirmations (
+    id TEXT PRIMARY KEY NOT NULL,
+    run_id TEXT NOT NULL REFERENCES identification_runs(id) ON DELETE CASCADE,
+    candidate_id TEXT NOT NULL,
+    cellar_id TEXT NOT NULL REFERENCES cellars(id) ON DELETE CASCADE,
+    confirmed_by TEXT NOT NULL REFERENCES users(id),
+    product_id TEXT NOT NULL REFERENCES wine_products(id),
+    vintage_id TEXT NOT NULL REFERENCES wine_vintages(id),
+    confirmed_payload_json TEXT NOT NULL,
+    was_edited INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
   `CREATE INDEX IF NOT EXISTS idx_memberships_user_id ON memberships(user_id)`,
   `CREATE INDEX IF NOT EXISTS idx_invitations_cellar_status ON invitations(cellar_id, status)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_wine_products_cellar_barcode ON wine_products(cellar_id, barcode)`,
@@ -114,6 +182,19 @@ const SCHEMA_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_bottles_cellar_status_vintage ON bottles(cellar_id, status, vintage_id)`,
   `CREATE INDEX IF NOT EXISTS idx_consumptions_cellar_date ON consumptions(cellar_id, consumed_at)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_cellar_name ON tags(cellar_id, name COLLATE NOCASE)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_identification_runs_dedupe ON identification_runs(cellar_id, barcode, image_set_hash, prompt_version, schema_version)`,
+  `CREATE INDEX IF NOT EXISTS idx_identification_runs_cellar_barcode_status ON identification_runs(cellar_id, barcode, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_identification_runs_status_expires ON identification_runs(status, expires_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_identification_runs_cellar_created ON identification_runs(cellar_id, created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_label_images_cellar_barcode_created ON label_images(cellar_id, barcode, created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_label_images_run ON label_images(analysis_run_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_label_images_cellar_hash ON label_images(cellar_id, sha256)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_identification_candidates_run_candidate ON identification_candidates(run_id, candidate_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_identification_candidates_run_ordinal ON identification_candidates(run_id, ordinal)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_identification_sources_run_source ON identification_sources(run_id, source_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_identification_sources_run ON identification_sources(run_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_identification_confirmations_cellar_created ON identification_confirmations(cellar_id, created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_identification_confirmations_run ON identification_confirmations(run_id)`,
 ];
 
 let schemaPromise: Promise<void> | null = null;
@@ -121,6 +202,11 @@ let schemaPromise: Promise<void> | null = null;
 export function getD1(): D1Database {
   if (!env.DB) throw new Error("Databasebindingen DB er ikke tilgjengelig.");
   return env.DB;
+}
+
+export function getLabelBucket(): R2Bucket {
+  if (!env.LABEL_IMAGES) throw new Error("Bildelagringen er ikke tilgjengelig.");
+  return env.LABEL_IMAGES;
 }
 
 export async function ensureSchema(): Promise<D1Database> {

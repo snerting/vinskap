@@ -168,3 +168,120 @@ export const productLookupCache = sqliteTable("product_lookup_cache", {
   fetchedAt: text("fetched_at").notNull().default(sql`CURRENT_TIMESTAMP`),
   expiresAt: text("expires_at").notNull(),
 });
+
+export const identificationRuns = sqliteTable(
+  "identification_runs",
+  {
+    id: text("id").primaryKey(),
+    cellarId: text("cellar_id").notNull().references(() => cellars.id, { onDelete: "cascade" }),
+    requestedBy: text("requested_by").notNull().references(() => users.id),
+    barcode: text("barcode").notNull(),
+    imageSetHash: text("image_set_hash").notNull(),
+    status: text("status").notNull().default("pending"),
+    model: text("model"),
+    fallbackModel: text("fallback_model"),
+    usedFallback: integer("used_fallback", { mode: "boolean" }).notNull().default(false),
+    promptVersion: text("prompt_version").notNull(),
+    schemaVersion: text("schema_version").notNull(),
+    responseJson: text("response_json"),
+    errorCode: text("error_code"),
+    expiresAt: text("expires_at").notNull(),
+    createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+    completedAt: text("completed_at"),
+  },
+  (table) => [
+    uniqueIndex("idx_identification_runs_dedupe").on(
+      table.cellarId,
+      table.barcode,
+      table.imageSetHash,
+      table.promptVersion,
+      table.schemaVersion,
+    ),
+    index("idx_identification_runs_cellar_barcode_status").on(table.cellarId, table.barcode, table.status),
+    index("idx_identification_runs_status_expires").on(table.status, table.expiresAt),
+    index("idx_identification_runs_cellar_created").on(table.cellarId, table.createdAt),
+  ],
+);
+
+export const labelImages = sqliteTable(
+  "label_images",
+  {
+    id: text("id").primaryKey(),
+    cellarId: text("cellar_id").notNull().references(() => cellars.id, { onDelete: "cascade" }),
+    uploadedBy: text("uploaded_by").notNull().references(() => users.id),
+    analysisRunId: text("analysis_run_id").references(() => identificationRuns.id, { onDelete: "set null" }),
+    barcode: text("barcode").notNull(),
+    r2Key: text("r2_key").notNull().unique(),
+    labelType: text("label_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    mimeType: text("mime_type").notNull(),
+    sha256: text("sha256").notNull(),
+    width: integer("width"),
+    height: integer("height"),
+    createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  },
+  (table) => [
+    index("idx_label_images_cellar_barcode_created").on(table.cellarId, table.barcode, table.createdAt),
+    index("idx_label_images_run").on(table.analysisRunId),
+    index("idx_label_images_cellar_hash").on(table.cellarId, table.sha256),
+  ],
+);
+
+export const identificationCandidates = sqliteTable(
+  "identification_candidates",
+  {
+    id: text("id").primaryKey(),
+    runId: text("run_id").notNull().references(() => identificationRuns.id, { onDelete: "cascade" }),
+    candidateId: text("candidate_id").notNull(),
+    ordinal: integer("ordinal").notNull(),
+    producer: text("producer"),
+    name: text("name"),
+    vintageYear: integer("vintage_year"),
+    confidence: text("confidence").notNull(),
+    payloadJson: text("payload_json").notNull(),
+    createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  },
+  (table) => [
+    uniqueIndex("idx_identification_candidates_run_candidate").on(table.runId, table.candidateId),
+    index("idx_identification_candidates_run_ordinal").on(table.runId, table.ordinal),
+  ],
+);
+
+export const identificationSources = sqliteTable(
+  "identification_sources",
+  {
+    id: text("id").primaryKey(),
+    runId: text("run_id").notNull().references(() => identificationRuns.id, { onDelete: "cascade" }),
+    sourceId: text("source_id").notNull(),
+    url: text("url").notNull(),
+    title: text("title").notNull(),
+    publisher: text("publisher"),
+    retrievedAt: text("retrieved_at").notNull(),
+    sourceType: text("source_type").notNull(),
+    supportsFieldsJson: text("supports_fields_json").notNull().default("[]"),
+  },
+  (table) => [
+    uniqueIndex("idx_identification_sources_run_source").on(table.runId, table.sourceId),
+    index("idx_identification_sources_run").on(table.runId),
+  ],
+);
+
+export const identificationConfirmations = sqliteTable(
+  "identification_confirmations",
+  {
+    id: text("id").primaryKey(),
+    runId: text("run_id").notNull().references(() => identificationRuns.id, { onDelete: "cascade" }),
+    candidateId: text("candidate_id").notNull(),
+    cellarId: text("cellar_id").notNull().references(() => cellars.id, { onDelete: "cascade" }),
+    confirmedBy: text("confirmed_by").notNull().references(() => users.id),
+    productId: text("product_id").notNull().references(() => wineProducts.id),
+    vintageId: text("vintage_id").notNull().references(() => wineVintages.id),
+    confirmedPayloadJson: text("confirmed_payload_json").notNull(),
+    wasEdited: integer("was_edited", { mode: "boolean" }).notNull().default(false),
+    createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  },
+  (table) => [
+    index("idx_identification_confirmations_cellar_created").on(table.cellarId, table.createdAt),
+    index("idx_identification_confirmations_run").on(table.runId),
+  ],
+);

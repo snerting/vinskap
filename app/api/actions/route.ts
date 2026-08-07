@@ -111,18 +111,41 @@ export async function POST(request: Request) {
       const country = text(body.country, 80) || null;
       const region = text(body.region, 100) || null;
       const grapes = parseStringList(body.grapes);
-      const imageUrl = text(body.imageUrl, 500) || null;
-      const dataSource = ["open_food_facts", "upcitemdb", "local_sample"].includes(text(body.dataSource, 30))
+      let imageUrl = text(body.imageUrl, 500) || null;
+      let dataSource = ["open_food_facts", "upcitemdb", "local_sample", "openai_label"].includes(text(body.dataSource, 30))
         ? text(body.dataSource, 30)
         : "manual";
-      const sourceUrl = text(body.sourceUrl, 500) || null;
+      let sourceUrl = text(body.sourceUrl, 500) || null;
       const vintage = normalizeVintage(text(body.vintage, 20));
       const count = Math.max(1, Math.min(99, Number(body.count) || 1));
+      const identificationRunId = text(body.identificationRunId, 80);
+      const identificationCandidateId = text(body.identificationCandidateId, 80);
+      let identificationCandidate: Record<string, unknown> | null = null;
+      if (identificationRunId || identificationCandidateId) {
+        if (!identificationRunId || !identificationCandidateId) fail("Analysekoblingen er ufullstendig.");
+        const candidateRow = await database.prepare(`SELECT c.payload_json AS payloadJson,
+          (SELECT li.id FROM label_images li WHERE li.analysis_run_id = r.id AND li.cellar_id = r.cellar_id
+            AND li.label_type = 'front' ORDER BY li.created_at ASC LIMIT 1) AS frontImageId,
+          (SELECT s.url FROM identification_sources s WHERE s.run_id = r.id ORDER BY s.rowid ASC LIMIT 1) AS sourceUrl
+          FROM identification_candidates c JOIN identification_runs r ON r.id = c.run_id
+          WHERE r.id = ? AND c.candidate_id = ? AND r.cellar_id = ? AND r.status = 'completed' LIMIT 1`)
+          .bind(identificationRunId, identificationCandidateId, cellarId)
+          .first<{ payloadJson: string; frontImageId: string | null; sourceUrl: string | null }>();
+        if (!candidateRow) fail("Vinkandidaten finnes ikke i dette vinskapet.", 404);
+        try {
+          identificationCandidate = JSON.parse(candidateRow.payloadJson) as Record<string, unknown>;
+        } catch {
+          fail("Vinkandidaten har ugyldige data.", 409);
+        }
+        imageUrl = candidateRow.frontImageId ? `/api/label-images/${candidateRow.frontImageId}` : imageUrl;
+        sourceUrl = candidateRow.sourceUrl;
+        dataSource = "openai_label";
+      }
 
       let product = await database
-        .prepare("SELECT id FROM wine_products WHERE cellar_id = ? AND barcode = ? LIMIT 1")
+        .prepare("SELECT id, data_source AS dataSource FROM wine_products WHERE cellar_id = ? AND barcode = ? LIMIT 1")
         .bind(cellarId, barcode)
-        .first<{ id: string }>();
+        .first<{ id: string; dataSource: string }>();
       if (!product) {
         const productId = crypto.randomUUID();
         await database.prepare(`INSERT OR IGNORE INTO wine_products
@@ -131,10 +154,10 @@ export async function POST(request: Request) {
           .bind(productId, cellarId, barcode, name, producer, wineType, country, region, JSON.stringify(grapes), imageUrl, dataSource, sourceUrl)
           .run();
         product = await database
-          .prepare("SELECT id FROM wine_products WHERE cellar_id = ? AND barcode = ? LIMIT 1")
+          .prepare("SELECT id, data_source AS dataSource FROM wine_products WHERE cellar_id = ? AND barcode = ? LIMIT 1")
           .bind(cellarId, barcode)
-          .first<{ id: string }>();
-      } else {
+          .first<{ id: string; dataSource: string }>();
+      } else if (!identificationCandidate) {
         await database.prepare(`UPDATE wine_products SET name = ?, producer = ?, wine_type = ?, country = ?, region = ?,
           grapes_json = ?, image_url = COALESCE(?, image_url), data_source = ?, source_url = ?, updated_at = CURRENT_TIMESTAMP
           WHERE id = ? AND cellar_id = ?`)
@@ -152,6 +175,22 @@ export async function POST(request: Request) {
         const suppliedStart = month(body.drinkStart);
         const suppliedEnd = month(body.drinkEnd);
         const isManual = Boolean(suppliedStart && suppliedEnd);
+        const candidateStart = identificationCandidate && Number.isInteger(identificationCandidate.drinkFromYear)
+          ? `${identificationCandidate.drinkFromYear}-01`
+          : null;
+        const candidateEnd = identificationCandidate && Number.isInteger(identificationCandidate.drinkToYear)
+          ? `${identificationCandidate.drinkToYear}-12`
+          : null;
+        const usesCandidateWindow = Boolean(
+          identificationCandidate && suppliedStart && suppliedEnd &&
+          suppliedStart === candidateStart && suppliedEnd === candidateEnd,
+        );
+        const candidateConfidence = identificationCandidate && ["high", "medium", "low"].includes(String(identificationCandidate.confidence))
+          ? String(identificationCandidate.confidence)
+          : "low";
+        const candidateReasons = identificationCandidate && Array.isArray(identificationCandidate.confidenceReasons)
+          ? identificationCandidate.confidenceReasons.map(String).slice(0, 4).join(" ").slice(0, 1000)
+          : "";
         const vintageId = crypto.randomUUID();
         await database.prepare(`INSERT OR IGNORE INTO wine_vintages
           (id, product_id, vintage_label, drink_start, drink_end, drink_source, drink_confidence, drink_explanation, drink_window_manual)
@@ -162,10 +201,12 @@ export async function POST(request: Request) {
             vintage,
             isManual ? suppliedStart : estimate.start,
             isManual ? suppliedEnd : estimate.end,
-            isManual ? "manual" : estimate.source,
-            isManual ? "high" : estimate.confidence,
-            isManual ? "Perioden er satt av et medlem i vinskapet." : estimate.explanation,
-            isManual ? 1 : 0,
+            usesCandidateWindow ? "external" : isManual ? "manual" : estimate.source,
+            usesCandidateWindow ? candidateConfidence : isManual ? "high" : estimate.confidence,
+            usesCandidateWindow
+              ? candidateReasons || "Kildebelagt intervall fra den bekreftede etikettanalysen."
+              : isManual ? "Perioden er satt av et medlem i vinskapet." : estimate.explanation,
+            isManual && !usesCandidateWindow ? 1 : 0,
           )
           .run();
         wineVintage = await database
@@ -183,6 +224,23 @@ export async function POST(request: Request) {
         );
       }
       await database.batch(bottleStatements);
+      if (identificationCandidate && identificationRunId && identificationCandidateId) {
+        await database.prepare(`INSERT INTO identification_confirmations
+          (id, run_id, candidate_id, cellar_id, confirmed_by, product_id, vintage_id, confirmed_payload_json, was_edited)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .bind(
+            crypto.randomUUID(),
+            identificationRunId,
+            identificationCandidateId,
+            cellarId,
+            user.userId,
+            product.id,
+            wineVintage.id,
+            JSON.stringify({ name, producer, wineType, country, region, grapes, vintage, drinkStart: month(body.drinkStart), drinkEnd: month(body.drinkEnd) }),
+            body.candidateEdited ? 1 : 0,
+          )
+          .run();
+      }
       return Response.json({ ok: true, vintageId: wineVintage.id, count }, { status: 201 });
     }
 

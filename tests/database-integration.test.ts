@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import initSqlJs from "sql.js";
 
@@ -7,8 +7,12 @@ async function database() {
   const SQL = await initSqlJs();
   const db = new SQL.Database();
   db.run("PRAGMA foreign_keys = ON");
-  const migration = await readFile(new URL("../drizzle/0000_tranquil_leader.sql", import.meta.url), "utf8");
-  for (const statement of migration.split("--> statement-breakpoint").map((part) => part.trim()).filter(Boolean)) db.run(statement);
+  const migrationDirectory = new URL("../drizzle/", import.meta.url);
+  const migrationFiles = (await readdir(migrationDirectory)).filter((name) => name.endsWith(".sql")).sort();
+  for (const name of migrationFiles) {
+    const migration = await readFile(new URL(name, migrationDirectory), "utf8");
+    for (const statement of migration.split("--> statement-breakpoint").map((part) => part.trim()).filter(Boolean)) db.run(statement);
+  }
   return db;
 }
 
@@ -68,5 +72,37 @@ test("conditional drink operation consumes exactly one and never goes negative",
   assert.deepEqual(consume("x2"), { inserted: 0, updated: 0 });
   const result = db.exec("SELECT status,(SELECT COUNT(*) FROM consumptions) AS history_count FROM bottles")[0].values[0];
   assert.deepEqual(result, ["consumed", 1]);
+  db.close();
+});
+
+test("label metadata and analyses stay scoped to cellar membership", async () => {
+  const db = await database();
+  db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A'),('u2','b@example.no','B')");
+  db.run("INSERT INTO cellars (id,name,created_by) VALUES ('c1','A sitt','u1'),('c2','B sitt','u2')");
+  db.run("INSERT INTO memberships (cellar_id,user_id) VALUES ('c1','u1'),('c2','u2')");
+  db.run(`INSERT INTO identification_runs
+    (id,cellar_id,requested_by,barcode,image_set_hash,status,prompt_version,schema_version,expires_at)
+    VALUES ('r1','c1','u1','7090057530011','h1','completed','p1','s1','2099-01-01'),
+           ('r2','c2','u2','7090057530011','h2','completed','p1','s1','2099-01-01')`);
+  db.run(`INSERT INTO label_images
+    (id,cellar_id,uploaded_by,analysis_run_id,barcode,r2_key,label_type,size_bytes,mime_type,sha256)
+    VALUES ('i1','c1','u1','r1','7090057530011','c1/private.jpg','front',1000,'image/jpeg','a'),
+           ('i2','c2','u2','r2','7090057530011','c2/private.jpg','front',1000,'image/jpeg','b')`);
+
+  const visible = db.exec(`SELECT li.id, li.r2_key FROM label_images li
+    JOIN memberships m ON m.cellar_id = li.cellar_id WHERE m.user_id = 'u1' ORDER BY li.id`)[0].values;
+  assert.deepEqual(visible, [["i1", "c1/private.jpg"]]);
+  db.close();
+});
+
+test("analysis dedupe includes cellar, barcode, image set, prompt and schema version", async () => {
+  const db = await database();
+  db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A')");
+  db.run("INSERT INTO cellars (id,name,created_by) VALUES ('c1','A sitt','u1')");
+  const insert = () => db.run(`INSERT INTO identification_runs
+    (id,cellar_id,requested_by,barcode,image_set_hash,status,prompt_version,schema_version,expires_at)
+    VALUES (lower(hex(randomblob(16))),'c1','u1','7090057530011','same-images','pending','prompt-v1','schema-v1','2099-01-01')`);
+  insert();
+  assert.throws(insert, /UNIQUE constraint failed/i);
   db.close();
 });

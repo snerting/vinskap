@@ -1,11 +1,8 @@
 "use client";
 
-import type { IScannerControls } from "@zxing/browser";
 import {
   AlertTriangle,
-  ArrowLeft,
   CalendarRange,
-  Camera,
   Check,
   ChevronDown,
   ChevronRight,
@@ -15,10 +12,8 @@ import {
   Grape,
   Home,
   Info,
-  Keyboard,
   LoaderCircle,
   MapPin,
-  Minus,
   Moon,
   PackageOpen,
   PartyPopper,
@@ -44,6 +39,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Image from "next/image";
 import { compareDrinkPriority, getDrinkStatus, type DrinkStatus } from "@/lib/wine-logic";
+import WineScanDialog from "./WineScanDialog";
 
 type Tab = "home" | "wines" | "scan" | "profile";
 type InventoryTab = "available" | "consumed";
@@ -112,36 +108,7 @@ type AppData = {
   syncedAt?: string;
 };
 
-type KnownLookup = {
-  kind: "known";
-  product: Omit<Wine, "vintageId" | "vintage" | "drinkStart" | "drinkEnd" | "drinkSource" | "drinkConfidence" | "drinkExplanation" | "drinkWindowManual" | "availableCount" | "consumedCount" | "totalCount" | "latestAdded" | "tagIds">;
-  vintages: Array<{ vintageId: string; vintage: string; drinkStart: string | null; drinkEnd: string | null; availableCount: number }>;
-};
-
-type ProductSuggestion = {
-  barcode: string;
-  name: string;
-  producer: string;
-  wineType: string;
-  country: string;
-  region: string;
-  grapes: string[];
-  imageUrl: string | null;
-  source: string;
-  sourceLabel: string;
-  sourceUrl: string | null;
-  external: boolean;
-};
-
 const ACTIVE_CELLAR_STORAGE_KEY = "vinskapet-active-cellar";
-
-type SuggestionLookup = {
-  kind: "suggestion";
-  lookup:
-    | { kind: "found"; product: ProductSuggestion }
-    | { kind: "not_found" | "unavailable"; message: string; retryAfter?: number };
-  cached: boolean;
-};
 
 const statusCopy: Record<DrinkStatus, { label: string; short: string }> = {
   overdue: { label: "Over anbefalt periode", short: "Bør drikkes" },
@@ -604,14 +571,20 @@ export default function VinskapetApp() {
         />
       )}
       {scannerOpen && (
-        <ScanDialog
+        <WineScanDialog
           cellarId={data.cellar.id}
           wines={data.wines}
           action={action}
           refresh={load}
           onClose={() => setScannerOpen(false)}
-          onOpenWine={(wine) => { setScannerOpen(false); setDetailWine(wine); }}
-          onDrink={drinkWine}
+          onOpenWine={(vintageId) => {
+            const wine = data.wines.find((item) => item.vintageId === vintageId);
+            if (wine) { setScannerOpen(false); setDetailWine(wine); }
+          }}
+          onDrink={(vintageId) => {
+            const wine = data.wines.find((item) => item.vintageId === vintageId);
+            if (wine) void drinkWine(wine);
+          }}
         />
       )}
       {toast && (
@@ -1051,93 +1024,6 @@ function RatingDialog({ item, action, refresh, onClose }: { item: Consumption; a
         <div className="form-grid"><label><span><Utensils /> Mat</span><input value={food} onChange={(event) => setFood(event.target.value)} placeholder="Torsk, pasta" /></label><label><span><PartyPopper /> Anledning</span><input value={occasion} onChange={(event) => setOccasion(event.target.value)} placeholder="Middag, kos" /></label></div>
         <div className="button-row"><button type="button" className="text-button" onClick={onClose}>Gjør det senere</button><button className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Check />} Lagre vurdering</button></div>
       </form>
-    </Modal>
-  );
-}
-
-function ScanDialog({ cellarId, wines, action, refresh, onClose, onOpenWine, onDrink }: { cellarId: string; wines: Wine[]; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void>; onClose: () => void; onOpenWine: (wine: Wine) => void; onDrink: (wine: Wine) => void }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const controlsRef = useRef<IScannerControls | null>(null);
-  const [mode, setMode] = useState<"camera" | "manual" | "loading" | "known" | "form" | "error">("camera");
-  const [code, setCode] = useState("");
-  const [message, setMessage] = useState("");
-  const [known, setKnown] = useState<KnownLookup | null>(null);
-  const [selectedVintage, setSelectedVintage] = useState("");
-  const [form, setForm] = useState({ name: "", producer: "", wineType: "red", country: "", region: "", grapes: "", vintage: String(new Date().getFullYear()), count: 1, imageUrl: "", dataSource: "manual", sourceUrl: "" });
-  const [busy, setBusy] = useState(false);
-
-  const stopCamera = useCallback(() => { controlsRef.current?.stop(); controlsRef.current = null; }, []);
-  const lookup = useCallback(async (barcode: string) => {
-    stopCamera(); setMode("loading"); setCode(barcode);
-    try {
-      const result = await parseResponse<KnownLookup | SuggestionLookup>(await fetch(`/api/lookup/${encodeURIComponent(barcode)}?cellar=${encodeURIComponent(cellarId)}`, { cache: "no-store" }));
-      if (result.kind === "known") {
-        setKnown(result);
-        setSelectedVintage(result.vintages[0]?.vintageId ?? "");
-        setMode("known");
-      } else if (result.lookup.kind === "found") {
-        const product = result.lookup.product;
-        setForm((current) => ({ ...current, ...product, grapes: product.grapes.join(", "), imageUrl: product.imageUrl ?? "", dataSource: product.source, sourceUrl: product.sourceUrl ?? "" }));
-        setMessage(result.cached ? "Forslag hentet fra lokal cache. Kontroller opplysningene." : "Forslag fra produktdatakilden. Kontroller opplysningene.");
-        setMode("form");
-      } else {
-        setMessage(result.lookup.message);
-        setForm((current) => ({ ...current, name: "", producer: "", dataSource: "manual", sourceUrl: "" }));
-        setMode("form");
-      }
-    } catch (caught) {
-      setMessage(caught instanceof Error ? caught.message : "Oppslaget mislyktes.");
-      setMode("error");
-    }
-  }, [cellarId, stopCamera]);
-
-  useEffect(() => {
-    if (mode !== "camera" || !videoRef.current) return;
-    let cancelled = false;
-    void import("@zxing/browser").then(({ BrowserMultiFormatReader }) => {
-      if (cancelled || !videoRef.current) return;
-      const reader = new BrowserMultiFormatReader();
-      return reader.decodeFromVideoDevice(undefined, videoRef.current, (result, _error, controls) => {
-        controlsRef.current = controls;
-        if (result && !cancelled) void lookup(result.getText());
-      });
-    }).catch((error: unknown) => {
-      if (cancelled) return;
-      setMessage(error instanceof DOMException && error.name === "NotAllowedError" ? "Kameratilgang ble avvist. Tillat kamera i nettleseren, eller skriv inn strekkoden." : "Kameraet kunne ikke startes. Du kan skrive inn strekkoden manuelt.");
-      setMode("error");
-    });
-    return () => { cancelled = true; stopCamera(); };
-  }, [lookup, mode, stopCamera]);
-
-  const manualSubmit = (event: FormEvent) => { event.preventDefault(); if (code.trim()) void lookup(code.trim()); };
-  const saveNew = async (event: FormEvent) => {
-    event.preventDefault(); setBusy(true);
-    try { await action({ action: "addWine", barcode: code, ...form, grapes: form.grapes }); await refresh(true); onClose(); }
-    catch (caught) { setMessage(caught instanceof Error ? caught.message : "Vinen kunne ikke lagres."); }
-    finally { setBusy(false); }
-  };
-  const selected = known?.vintages.find((vintage) => vintage.vintageId === selectedVintage);
-  const selectedWine = wines.find((wine) => wine.vintageId === selectedVintage);
-  const addKnown = async () => {
-    if (!known || !selected) return; setBusy(true);
-    try { await action({ action: "addWine", ...known.product, vintage: selected.vintage, count: 1 }); await refresh(true); onClose(); }
-    finally { setBusy(false); }
-  };
-  const scannedCodeReadout = code ? (
-    <div className="source-note scan-code-readout">
-      <ScanLine aria-hidden="true" />
-      <span><small>Skannet strekkode</small><b>{code}</b></span>
-    </div>
-  ) : null;
-
-  return (
-    <Modal title="Skann flaske" onClose={() => { stopCamera(); onClose(); }} className="scan-modal">
-      {mode === "camera" && <div className="camera-view"><video ref={videoRef} muted playsInline aria-label="Kamerabilde for strekkodeskanning" /><div className="scan-frame"><span /><span /><span /><span /></div><div className="camera-copy"><b>Hold strekkoden innenfor rammen</b><small>Vi registrerer ingenting før du bekrefter.</small></div><button className="camera-manual" onClick={() => { stopCamera(); setMode("manual"); }}><Keyboard /> Skriv inn koden</button></div>}
-      {mode === "manual" && <form className="scan-step" onSubmit={manualSubmit}><button className="back-button" type="button" onClick={() => setMode("camera")}><ArrowLeft /> Tilbake til kamera</button><div className="step-icon"><Keyboard /></div><span className="eyebrow">Manuell strekkode</span><h3>Skriv inn sifrene under strekkoden</h3><p>EAN-8, UPC og EAN-13 støttes.</p><label>Strekkode<input inputMode="numeric" autoComplete="off" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))} placeholder="7090057530011" /></label><button className="primary-button" disabled={!code}>Slå opp vin <ChevronRight /></button></form>}
-      {mode === "loading" && <div className="scan-step scan-loading" role="status"><LoaderCircle className="spin" /><span className="eyebrow">Strekkode {code}</span><h3>Henter produktdata</h3><p>Vi sjekker først vinskapet og deretter den eksterne datakilden.</p></div>}
-      {mode === "error" && <div className="scan-step"><div className="step-icon step-icon--warning"><AlertTriangle /></div><span className="eyebrow">Kunne ikke skanne</span><h3>Vi trenger en annen vei</h3><p>{message}</p>{scannedCodeReadout}<div className="button-row"><button className="secondary-button" onClick={() => setMode("camera")}><Camera /> Prøv kamera igjen</button><button className="primary-button" onClick={() => setMode("manual")}><Keyboard /> Skriv inn kode</button></div></div>}
-      {mode === "known" && known && <div className="scan-result"><div className="found-banner"><CircleCheck /><span><small>Finnes i vinskapet</small><b>{known.product.name}</b><em>{known.product.producer || "Produsent ikke oppgitt"}</em></span></div>{scannedCodeReadout}<fieldset className="vintage-picker"><legend>Velg riktig årgang</legend>{known.vintages.map((vintage, index) => <label key={vintage.vintageId} className={selectedVintage === vintage.vintageId ? "selected" : ""}><input type="radio" name="known-vintage" value={vintage.vintageId} checked={selectedVintage === vintage.vintageId} onChange={() => setSelectedVintage(vintage.vintageId)} /><span><b>{vintage.vintage}</b><small>{vintage.availableCount} på lager · {vintage.drinkEnd ? `drikk innen ${vintage.drinkEnd.slice(0, 4)}` : "ukjent drikkeperiode"}</small></span>{index === 0 && known.vintages.length > 1 && <em>Foreslått</em>}</label>)}</fieldset><p className="choice-note">Valget blir ikke utført før du trykker på en handling.</p><div className="known-actions"><button className="secondary-button" disabled={busy || !selected} onClick={() => void addKnown()}><Plus /> Legg til flaske</button><button className="primary-button" disabled={busy || !selected || !selected.availableCount} onClick={() => selectedWine && void onDrink(selectedWine)}><WineIcon /> Drikk én</button><button className="text-button" disabled={!selectedWine} onClick={() => selectedWine && onOpenWine(selectedWine)}>Se detaljer</button></div></div>}
-      {mode === "form" && <form className="scan-form" onSubmit={saveNew}>{scannedCodeReadout}<div className="source-note"><Info /><span><b>{form.dataSource === "manual" ? "Manuell registrering" : "Produktforslag – kontroller før lagring"}</b><small>{message}</small></span></div><div className="form-grid"><label className="full-field">Navn på vinen<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Vinens navn" required /></label><label>Produsent<input value={form.producer} onChange={(event) => setForm({ ...form, producer: event.target.value })} placeholder="Valgfritt" /></label><label>Vintype<select value={form.wineType} onChange={(event) => setForm({ ...form, wineType: event.target.value })}>{Object.entries(wineTypeCopy).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Land<input value={form.country} onChange={(event) => setForm({ ...form, country: event.target.value })} /></label><label>Region<input value={form.region} onChange={(event) => setForm({ ...form, region: event.target.value })} /></label><label className="full-field">Druer<input value={form.grapes} onChange={(event) => setForm({ ...form, grapes: event.target.value })} placeholder="F.eks. Pinot Noir" /></label></div><fieldset className="vintage-choice"><legend>Årgang</legend><div><label><input type="radio" name="vintage-kind" checked={/^\d{4}$/.test(form.vintage)} onChange={() => setForm({ ...form, vintage: String(new Date().getFullYear()) })} /> Årgang</label><label><input type="radio" name="vintage-kind" checked={form.vintage === "NV"} onChange={() => setForm({ ...form, vintage: "NV" })} /> NV</label><label><input type="radio" name="vintage-kind" checked={form.vintage === "Ukjent"} onChange={() => setForm({ ...form, vintage: "Ukjent" })} /> Ukjent</label></div>{/^\d{4}$/.test(form.vintage) && <input className="year-input" inputMode="numeric" value={form.vintage} onChange={(event) => setForm({ ...form, vintage: event.target.value.replace(/\D/g, "").slice(0, 4) })} aria-label="Årgang" />}</fieldset><div className="quantity-row"><span><b>Antall flasker</b><small>Du kan legge til flere samtidig.</small></span><div><button type="button" onClick={() => setForm({ ...form, count: Math.max(1, form.count - 1) })} aria-label="Reduser antall"><Minus /></button><b>{form.count}</b><button type="button" onClick={() => setForm({ ...form, count: Math.min(99, form.count + 1) })} aria-label="Øk antall"><Plus /></button></div></div>{message && form.dataSource === "manual" && <p className="form-hint"><AlertTriangle /> Eksterne data ble ikke brukt. Appen fungerer likevel fullt ut.</p>}<button className="primary-button save-wine-button" disabled={busy || !form.name.trim()}>{busy ? <LoaderCircle className="spin" /> : <Check />} Bekreft og legg til {form.count} {form.count === 1 ? "flaske" : "flasker"}</button></form>}
     </Modal>
   );
 }

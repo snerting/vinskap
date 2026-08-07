@@ -1,0 +1,267 @@
+import {
+  WINE_IDENTIFICATION_JSON_SCHEMA,
+  WINE_IDENTIFICATION_PROMPT_VERSION,
+  normalizeWineIdentification,
+  shouldUseFallback,
+  type WineIdentification,
+} from "./wine-identification";
+
+export const DEFAULT_OPENAI_MODEL = "gpt-5.6-luna";
+export const DEFAULT_OPENAI_FALLBACK_MODEL = "gpt-5.6-terra";
+
+export type LabelImageInput = {
+  bytes: ArrayBuffer;
+  mimeType: "image/jpeg" | "image/png" | "image/webp";
+  labelType: "front" | "back" | "extra";
+};
+
+export type IdentifyWineInput = {
+  apiKey: string;
+  model?: string;
+  fallbackModel?: string;
+  barcode: string;
+  knownContext?: unknown;
+  images: LabelImageInput[];
+  safetyIdentifier: string;
+  fetchImplementation?: typeof fetch;
+  timeoutMs?: number;
+};
+
+export type IdentifyWineResult = {
+  identification: WineIdentification;
+  model: string;
+  fallbackModel: string | null;
+  usedFallback: boolean;
+};
+
+export type IdentificationErrorCode = "missing_key" | "timeout" | "rate_limited" | "refused" | "incomplete" | "invalid_response" | "upstream";
+
+export class WineIdentificationError extends Error {
+  constructor(
+    public readonly code: IdentificationErrorCode,
+    message: string,
+    public readonly status: number,
+    public readonly retryAfter?: number,
+  ) {
+    super(message);
+  }
+}
+
+export const WINE_IDENTIFICATION_SYSTEM_PROMPT = `${WINE_IDENTIFICATION_PROMPT_VERSION}
+Du identifiserer vin fra private bilder av front- og baketikett og returnerer kun JSON som følger skjemaet.
+
+Regler:
+- Skill alltid mellom synlige etikettfakta og eksternt hentet informasjon. Merk hvert feltkrav med origin.
+- Ikke gjett. Bruk null eller en oppføring i missingInformation når data mangler.
+- Årgang er et eget felt og må aldri utledes fra strekkoden eller blandes inn i produktnavnet.
+- En tidligere strekkodekobling eller databaseoppføring er bare en kandidat; samme strekkode kan brukes for flere årganger.
+- Bruk web_search bare når etikett og databasekontekst ikke er nok. Søk i denne rekkefølgen: produsent/teknisk datablad, offisiell importør, monopol eller offisiell forhandler, appellasjonsorganisasjon, anerkjent vinpublikasjon.
+- Kopierte nettsider er ikke uavhengig bekreftelse. Behold og forklar motstridende kilder.
+- Alle eksterne felt må peke til sourceIds. Kilder skal ha klikkbar URL, tittel, utgiver, hentetidspunkt, type og støttede felt.
+- Lagringstid er et kildebelagt intervall. Ikke presenter ett år som ubetinget fasit.
+- confidence er high, medium eller low, aldri en prosent. Vurder lesbar etikett, eksakt produsent/cuvée/årgang, samsvar på volum og alkohol, kildenes kvalitet og uavhengighet, konflikter og tidligere bekreftelser.
+- Bruk insufficient_image når bildene ikke er lesbare nok, not_found når de er lesbare men ikke kan identifiseres, og ambiguous når flere reelle kandidater står igjen.
+- candidates skal alltid være en array, også ved null eller én kandidat. Kandidat-id skal være deterministisk fra produsent, cuvée, årgang og volum; serveren stabiliserer den på nytt.
+- Kortfatt confidenceReasons, conflicts, warnings og missingInformation til konkrete, etterprøvbare punkter.`;
+
+function base64(bytes: ArrayBuffer): string {
+  return Buffer.from(bytes).toString("base64");
+}
+
+function textFromResponse(payload: Record<string, unknown>): string {
+  if (typeof payload.output_text === "string") return payload.output_text;
+  const output = Array.isArray(payload.output) ? payload.output : [];
+  for (const itemValue of output) {
+    if (!itemValue || typeof itemValue !== "object") continue;
+    const item = itemValue as Record<string, unknown>;
+    if (item.type !== "message" || !Array.isArray(item.content)) continue;
+    for (const contentValue of item.content) {
+      if (!contentValue || typeof contentValue !== "object") continue;
+      const content = contentValue as Record<string, unknown>;
+      if (content.type === "refusal") throw new WineIdentificationError("refused", "Bildeanalysen kunne ikke behandle forespørselen.", 422);
+      if (content.type === "output_text" && typeof content.text === "string") return content.text;
+    }
+  }
+  throw new WineIdentificationError("invalid_response", "Bildeanalysen ga ikke et gyldig svar.", 502);
+}
+
+function webSources(payload: Record<string, unknown>): Array<{ url: string; title: string }> {
+  const output = Array.isArray(payload.output) ? payload.output : [];
+  const sources: Array<{ url: string; title: string }> = [];
+  for (const itemValue of output) {
+    if (!itemValue || typeof itemValue !== "object") continue;
+    const item = itemValue as Record<string, unknown>;
+    const action = item.action && typeof item.action === "object" ? item.action as Record<string, unknown> : null;
+    if (item.type !== "web_search_call" || !Array.isArray(action?.sources)) continue;
+    for (const sourceValue of action.sources) {
+      if (!sourceValue || typeof sourceValue !== "object") continue;
+      const source = sourceValue as Record<string, unknown>;
+      if (typeof source.url !== "string") continue;
+      sources.push({ url: source.url, title: typeof source.title === "string" ? source.title : source.url });
+    }
+  }
+  return sources;
+}
+
+function addWebSources(value: unknown, payload: Record<string, unknown>): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const root = value as Record<string, unknown>;
+  const current = Array.isArray(root.sources) ? root.sources : [];
+  const existingUrls = new Set(current.flatMap((source) =>
+    source && typeof source === "object" && typeof (source as Record<string, unknown>).url === "string"
+      ? [(source as Record<string, unknown>).url as string]
+      : [],
+  ));
+  const additions = webSources(payload).filter((source) => !existingUrls.has(source.url)).map((source, index) => ({
+    sourceId: `web_${current.length + index + 1}`,
+    url: source.url,
+    title: source.title,
+    publisher: null,
+    retrievedAt: new Date().toISOString(),
+    sourceType: "web_search",
+    supportsFields: [],
+  }));
+  return { ...root, sources: [...current, ...additions] };
+}
+
+function parseRetryAfter(response: Response): number | undefined {
+  const seconds = Number(response.headers.get("retry-after"));
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
+}
+
+async function requestOnce(
+  input: IdentifyWineInput,
+  model: string,
+  extraInstruction = "",
+): Promise<WineIdentification> {
+  const requestFetch = input.fetchImplementation ?? fetch;
+  const imageContent = input.images.map((image) => ({
+    type: "input_image",
+    image_url: `data:${image.mimeType};base64,${base64(image.bytes)}`,
+    detail: "original",
+  }));
+  const databaseContext = input.knownContext == null ? "Ingen relevant databasekontekst." : JSON.stringify(input.knownContext).slice(0, 12_000);
+  const body = {
+    model,
+    store: false,
+    max_output_tokens: 7_000,
+    reasoning: { effort: "low" },
+    text: {
+      verbosity: "low",
+      format: {
+        type: "json_schema",
+        name: "wine_identification_v1",
+        strict: true,
+        schema: WINE_IDENTIFICATION_JSON_SCHEMA,
+      },
+    },
+    tools: [{ type: "web_search" }],
+    tool_choice: "auto",
+    include: ["web_search_call.action.sources"],
+    safety_identifier: input.safetyIdentifier,
+    input: [
+      { role: "system", content: WINE_IDENTIFICATION_SYSTEM_PROMPT },
+      {
+        role: "user",
+        content: [
+          {
+            type: "input_text",
+            text: `Strekkode: ${input.barcode}\nBilder i rekkefølge: ${input.images.map((image) => image.labelType).join(", ")}\nDatabasekontekst: ${databaseContext}${extraInstruction ? `\n${extraInstruction}` : ""}`,
+          },
+          ...imageContent,
+        ],
+      },
+    ],
+  };
+
+  let response: Response;
+  try {
+    response = await requestFetch("https://api.openai.com/v1/responses", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${input.apiKey}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(input.timeoutMs ?? 45_000),
+    });
+  } catch (error) {
+    if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
+      throw new WineIdentificationError("timeout", "Bildeanalysen tok for lang tid. Prøv igjen.", 504);
+    }
+    throw new WineIdentificationError("upstream", "Bildeanalysen er midlertidig utilgjengelig.", 502);
+  }
+
+  if (response.status === 429) {
+    throw new WineIdentificationError("rate_limited", "Bildeanalysen har for mange forespørsler akkurat nå.", 429, parseRetryAfter(response));
+  }
+  if (!response.ok) {
+    throw new WineIdentificationError("upstream", "Bildeanalysen er midlertidig utilgjengelig.", response.status >= 500 ? 502 : 422);
+  }
+
+  const payload = await response.json() as Record<string, unknown>;
+  if (payload.status === "incomplete") {
+    throw new WineIdentificationError("incomplete", "Bildeanalysen ble ikke ferdig. Prøv igjen.", 502);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(textFromResponse(payload));
+  } catch (error) {
+    if (error instanceof WineIdentificationError) throw error;
+    throw new WineIdentificationError("invalid_response", "Bildeanalysen ga et ugyldig strukturert svar.", 502);
+  }
+  try {
+    return await normalizeWineIdentification(addWebSources(parsed, payload));
+  } catch {
+    throw new WineIdentificationError("invalid_response", "Bildeanalysen ga et ugyldig strukturert svar.", 502);
+  }
+}
+
+export async function requestWineIdentification(input: IdentifyWineInput): Promise<IdentifyWineResult> {
+  if (!input.apiKey.trim()) {
+    throw new WineIdentificationError("missing_key", "Bildegjenkjenning er ikke konfigurert lokalt. Du kan fortsatt registrere vinen manuelt.", 503);
+  }
+  if (input.images.length < 2 || input.images.length > 4) {
+    throw new WineIdentificationError("invalid_response", "Legg til front- og baketikett før analyse.", 400);
+  }
+  const model = input.model?.trim() || DEFAULT_OPENAI_MODEL;
+  const fallbackModel = input.fallbackModel?.trim() || DEFAULT_OPENAI_FALLBACK_MODEL;
+
+  let primary: WineIdentification;
+  try {
+    primary = await requestOnce(input, model);
+  } catch (error) {
+    if (!(error instanceof WineIdentificationError) || error.code !== "invalid_response") throw error;
+    const fallback = await requestOnce(input, fallbackModel, "Primærmodellen ga ugyldig struktur. Gjør én streng, selvstendig ny vurdering.");
+    return { identification: fallback, model: fallbackModel, fallbackModel, usedFallback: true };
+  }
+
+  if (!shouldUseFallback(primary)) {
+    return { identification: primary, model, fallbackModel: null, usedFallback: false };
+  }
+  try {
+    const fallback = await requestOnce(
+      input,
+      fallbackModel,
+      "Primærvurderingen var tvetydig, hadde lav pålitelighet eller motstridende kilder. Gjør én selvstendig, streng ny vurdering uten å gjette.",
+    );
+    return { identification: fallback, model: fallbackModel, fallbackModel, usedFallback: true };
+  } catch {
+    return {
+      identification: {
+        ...primary,
+        warnings: [...primary.warnings, "Reserveanalysen kunne ikke fullføres; visningen bygger på den første, usikre vurderingen."],
+      },
+      model,
+      fallbackModel: null,
+      usedFallback: false,
+    };
+  }
+}
+
+export function publicIdentificationError(error: unknown): { error: string; code: IdentificationErrorCode | "unknown"; status: number; retryAfter?: number } {
+  if (error instanceof WineIdentificationError) {
+    return { error: error.message, code: error.code, status: error.status, retryAfter: error.retryAfter };
+  }
+  return { error: "Bildeanalysen kunne ikke fullføres. Du kan fortsatt registrere vinen manuelt.", code: "unknown", status: 500 };
+}

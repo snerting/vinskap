@@ -1,0 +1,163 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  WineIdentificationError,
+  publicIdentificationError,
+  requestWineIdentification,
+  type IdentifyWineInput,
+} from "../lib/openai-wine-identification";
+import {
+  WINE_IDENTIFICATION_SCHEMA_VERSION,
+  normalizeWineIdentification,
+  resolveCachedIdentification,
+  type WineIdentification,
+} from "../lib/wine-identification";
+
+function candidate(overrides: Record<string, unknown> = {}) {
+  return {
+    candidateId: "model-candidate",
+    producer: "Domaine Test",
+    name: "Cuvée Étiquette",
+    vintageYear: 2021,
+    country: "Frankrike",
+    region: "Bourgogne",
+    appellation: "Bourgogne AOC",
+    grapes: ["Pinot Noir"],
+    wineType: "red",
+    alcoholPercent: 13,
+    bottleSizeMl: 750,
+    drinkFromYear: 2024,
+    drinkToYear: 2030,
+    peakPeriod: { fromYear: 2026, toYear: 2029 },
+    confidence: "high",
+    confidenceReasons: ["Produsent og cuvée er tydelig lesbare."],
+    fieldClaims: [{ field: "producer", value: "Domaine Test", origin: "label", sourceIds: [] }],
+    conflicts: [],
+    warnings: [],
+    ...overrides,
+  };
+}
+
+function identification(status: WineIdentification["status"], candidates: unknown[] = []) {
+  return {
+    schemaVersion: WINE_IDENTIFICATION_SCHEMA_VERSION,
+    status,
+    visibleLabelFacts: [{ field: "producer", value: "Domaine Test", imageType: "front" }],
+    candidates,
+    sources: [],
+    warnings: [],
+    missingInformation: [],
+  };
+}
+
+function apiResponse(value: unknown, status = 200): Response {
+  return new Response(JSON.stringify({
+    status: "completed",
+    output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(value) }] }],
+  }), { status, headers: { "content-type": "application/json" } });
+}
+
+function input(fetchImplementation: typeof fetch): IdentifyWineInput {
+  return {
+    apiKey: "test-key-never-log",
+    barcode: "7090057530011",
+    images: [
+      { bytes: new Uint8Array([1, 2, 3]).buffer, mimeType: "image/jpeg", labelType: "front" },
+      { bytes: new Uint8Array([4, 5, 6]).buffer, mimeType: "image/jpeg", labelType: "back" },
+    ],
+    safetyIdentifier: "wine_test",
+    fetchImplementation,
+  };
+}
+
+test("accepts a valid identified response without fallback", async () => {
+  let calls = 0;
+  const result = await requestWineIdentification(input(async () => {
+    calls += 1;
+    return apiResponse(identification("identified", [candidate()]));
+  }));
+  assert.equal(calls, 1);
+  assert.equal(result.usedFallback, false);
+  assert.equal(result.identification.candidates[0].candidateId.startsWith("wine_"), true);
+});
+
+test("keeps multiple candidates as an array", async () => {
+  const result = await requestWineIdentification(input(async () => apiResponse(identification("ambiguous", [
+    candidate({ confidence: "medium" }),
+    candidate({ producer: "Domaine Alternativ", name: "Cuvée To", vintageYear: 2020, confidence: "medium" }),
+  ]))));
+  assert.equal(result.identification.candidates.length, 2);
+});
+
+test("handles insufficient_image and not_found without an automatic fallback", async () => {
+  for (const status of ["insufficient_image", "not_found"] as const) {
+    let calls = 0;
+    const result = await requestWineIdentification(input(async () => {
+      calls += 1;
+      return apiResponse(identification(status));
+    }));
+    assert.equal(result.identification.status, status);
+    assert.equal(calls, 1);
+  }
+});
+
+test("maps timeout and rate limits to controlled errors", async () => {
+  await assert.rejects(
+    requestWineIdentification(input(async () => { throw new DOMException("timed out", "TimeoutError"); })),
+    (error: unknown) => error instanceof WineIdentificationError && error.code === "timeout" && error.status === 504,
+  );
+  await assert.rejects(
+    requestWineIdentification(input(async () => new Response("{}", { status: 429, headers: { "retry-after": "12" } }))),
+    (error: unknown) => error instanceof WineIdentificationError && error.code === "rate_limited" && error.retryAfter === 12,
+  );
+});
+
+test("uses Terra at most once for invalid structure or low confidence", async () => {
+  const models: string[] = [];
+  let calls = 0;
+  const result = await requestWineIdentification(input(async (_url, init) => {
+    calls += 1;
+    models.push(String(JSON.parse(String(init?.body)).model));
+    if (calls === 1) return apiResponse({ invalid: true });
+    return apiResponse(identification("identified", [candidate()]));
+  }));
+  assert.equal(calls, 2);
+  assert.deepEqual(models, ["gpt-5.6-luna", "gpt-5.6-terra"]);
+  assert.equal(result.usedFallback, true);
+
+  calls = 0;
+  await requestWineIdentification(input(async () => {
+    calls += 1;
+    return apiResponse(identification("identified", [candidate({ confidence: calls === 1 ? "low" : "high" })]));
+  }));
+  assert.equal(calls, 2);
+});
+
+test("keeps the uncertain primary result when the optional fallback is unavailable", async () => {
+  let calls = 0;
+  const result = await requestWineIdentification(input(async () => {
+    calls += 1;
+    if (calls === 1) return apiResponse(identification("identified", [candidate({ confidence: "low" })]));
+    return new Response("{}", { status: 429 });
+  }));
+  assert.equal(calls, 2);
+  assert.equal(result.usedFallback, false);
+  assert.equal(result.identification.candidates[0].confidence, "low");
+  assert.match(result.identification.warnings.join(" "), /Reserveanalysen/);
+});
+
+test("cache hits skip the OpenAI callback", async () => {
+  const cached = await normalizeWineIdentification(identification("identified", [candidate()]));
+  let calls = 0;
+  const result = await resolveCachedIdentification(cached, async () => {
+    calls += 1;
+    return cached;
+  });
+  assert.equal(result.cached, true);
+  assert.equal(calls, 0);
+});
+
+test("public errors never echo a secret from an unknown failure", () => {
+  const result = publicIdentificationError(new Error("OPENAI_API_KEY=test-key-never-log"));
+  assert.doesNotMatch(result.error, /test-key-never-log|OPENAI_API_KEY/);
+});
