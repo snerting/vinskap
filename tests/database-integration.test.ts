@@ -75,6 +75,33 @@ test("conditional drink operation consumes exactly one and never goes negative",
   db.close();
 });
 
+test("bottles persist purchase date and exact NOK price per bottle", async () => {
+  const db = await database();
+  db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A')");
+  db.run("INSERT INTO cellars (id,name,created_by) VALUES ('c1','A sitt','u1')");
+  db.run("INSERT INTO wine_products (id,cellar_id,barcode,name) VALUES ('p1','c1','7090057530011','Vin A')");
+  db.run("INSERT INTO wine_vintages (id,product_id,vintage_label) VALUES ('v1','p1','2020')");
+  db.run("INSERT INTO bottles (id,cellar_id,vintage_id,added_by) VALUES ('b-default','c1','v1','u1')");
+  db.run(`INSERT INTO bottles (id,cellar_id,vintage_id,added_by,purchase_date,price_nok_ore)
+    VALUES ('b-paid','c1','v1','u1','2026-08-07',9999999)`);
+
+  const defaults = db.exec("SELECT purchase_date,price_nok_ore,typeof(price_nok_ore) FROM bottles WHERE id='b-default'")[0].values[0];
+  assert.match(String(defaults[0]), /^\d{4}-\d{2}-\d{2}$/);
+  assert.deepEqual(defaults.slice(1), [0, "integer"]);
+  const paid = db.exec("SELECT purchase_date,price_nok_ore FROM bottles WHERE id='b-paid'")[0].values[0];
+  assert.deepEqual(paid, ["2026-08-07", 9_999_999]);
+
+  assert.throws(() => db.run(`INSERT INTO bottles (id,cellar_id,vintage_id,added_by,purchase_date)
+    VALUES ('bad-date','c1','v1','u1','2026-02-30')`), /CHECK constraint failed/i);
+  assert.throws(() => db.run(`INSERT INTO bottles (id,cellar_id,vintage_id,added_by,price_nok_ore)
+    VALUES ('bad-negative','c1','v1','u1',-1)`), /CHECK constraint failed/i);
+  assert.throws(() => db.run(`INSERT INTO bottles (id,cellar_id,vintage_id,added_by,price_nok_ore)
+    VALUES ('bad-large','c1','v1','u1',10000000)`), /CHECK constraint failed/i);
+  assert.throws(() => db.run(`INSERT INTO bottles (id,cellar_id,vintage_id,added_by,price_nok_ore)
+    VALUES ('bad-real','c1','v1','u1',12.5)`), /CHECK constraint failed/i);
+  db.close();
+});
+
 test("label metadata and analyses stay scoped to cellar membership", async () => {
   const db = await database();
   db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A'),('u2','b@example.no','B')");

@@ -1,5 +1,6 @@
 import { estimateDrinkWindow, normalizeBarcode, normalizeVintage, parseStringList } from "@/lib/wine-logic";
 import { ensureAppUser, getAppUser, jsonError, requireMember } from "@/lib/server-auth";
+import { isValidPurchaseDate, parsePurchasePriceOre, todayInTimeZone } from "@/lib/purchase";
 
 export const dynamic = "force-dynamic";
 
@@ -118,6 +119,13 @@ export async function POST(request: Request) {
       let sourceUrl = text(body.sourceUrl, 500) || null;
       const vintage = normalizeVintage(text(body.vintage, 20));
       const count = Math.max(1, Math.min(99, Number(body.count) || 1));
+      const suppliedPurchaseDate = body.purchaseDate == null ? "" : String(body.purchaseDate).trim();
+      const purchaseDate = suppliedPurchaseDate || todayInTimeZone();
+      if (!isValidPurchaseDate(purchaseDate)) fail("Velg en gyldig kjøpsdato.");
+      const purchasePriceOre = parsePurchasePriceOre(body.purchasePrice);
+      if (purchasePriceOre === null) {
+        fail("Pris må være et positivt beløp med maks 5 siffer og 2 desimaler.");
+      }
       const identificationRunId = text(body.identificationRunId, 80);
       const identificationCandidateId = text(body.identificationCandidateId, 80);
       let identificationCandidate: Record<string, unknown> | null = null;
@@ -219,8 +227,10 @@ export async function POST(request: Request) {
       const bottleStatements: D1PreparedStatement[] = [];
       for (let index = 0; index < count; index += 1) {
         bottleStatements.push(
-          database.prepare("INSERT INTO bottles (id, cellar_id, vintage_id, added_by) VALUES (?, ?, ?, ?)")
-            .bind(crypto.randomUUID(), cellarId, wineVintage.id, user.userId),
+          database.prepare(`INSERT INTO bottles
+            (id, cellar_id, vintage_id, added_by, purchase_date, price_nok_ore)
+            VALUES (?, ?, ?, ?, ?, ?)`)
+            .bind(crypto.randomUUID(), cellarId, wineVintage.id, user.userId, purchaseDate, purchasePriceOre),
         );
       }
       await database.batch(bottleStatements);

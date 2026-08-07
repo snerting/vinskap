@@ -39,6 +39,11 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Image from "next/image";
 import { compareDrinkPriority, getDrinkStatus, type DrinkStatus } from "@/lib/wine-logic";
+import PurchaseFields, {
+  defaultPurchaseDetails,
+  purchaseDetailsError,
+  type PurchaseDetails,
+} from "./PurchaseFields";
 import WineScanDialog from "./WineScanDialog";
 
 type Tab = "home" | "wines" | "scan" | "profile";
@@ -949,6 +954,9 @@ function TagManager({ tags, action, refresh }: { tags: Tag[]; action: <T>(payloa
 function WineDetail({ wine, tags, action, refresh, onClose, onDrink }: { wine: Wine; tags: Tag[]; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void>; onClose: () => void; onDrink: (wine: Wine) => void }) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [purchase, setPurchase] = useState<PurchaseDetails>(defaultPurchaseDetails);
+  const [purchaseError, setPurchaseError] = useState<string | null>(null);
   const [showTagCreator, setShowTagCreator] = useState(false);
   const [tagQuery, setTagQuery] = useState("");
   const [tagBusy, setTagBusy] = useState(false);
@@ -984,7 +992,28 @@ function WineDetail({ wine, tags, action, refresh, onClose, onDrink }: { wine: W
       setTagError(caught instanceof Error ? caught.message : "Kunne ikke legge til merkelappen.");
     } finally { setTagBusy(false); }
   };
-  const add = async () => { setBusy(true); try { await action({ action: "addWine", ...wine, count: 1 }); await refresh(true); } finally { setBusy(false); } };
+  const openAddForm = () => {
+    setPurchase(defaultPurchaseDetails());
+    setPurchaseError(null);
+    setShowAddForm(true);
+  };
+  const add = async (event: FormEvent) => {
+    event.preventDefault();
+    const validationError = purchaseDetailsError(purchase);
+    if (validationError) {
+      setPurchaseError(validationError);
+      return;
+    }
+    setBusy(true);
+    try {
+      await action({ action: "addWine", ...wine, count: 1, ...purchase });
+      await refresh(true);
+      setShowAddForm(false);
+      setPurchase(defaultPurchaseDetails());
+    } catch (caught) {
+      setPurchaseError(caught instanceof Error ? caught.message : "Flasken kunne ikke legges til.");
+    } finally { setBusy(false); }
+  };
   return (
     <Modal title={`${wine.name} ${wine.vintage}`} onClose={onClose} className="wine-detail-modal">
       <div className="detail-hero"><WineArtwork wine={wine} size="large" /><div><StatusPill wine={wine} /><span className="eyebrow">{wineTypeCopy[wine.wineType]} · {wine.vintage}</span><h3>{wine.name}</h3><p>{wine.producer || "Produsent ikke oppgitt"}</p><div className="detail-count"><b>{wine.availableCount}</b><span>flasker på lager</span></div></div></div>
@@ -1003,7 +1032,18 @@ function WineDetail({ wine, tags, action, refresh, onClose, onDrink }: { wine: W
           {!tags.length && <p className="tag-search-hint">Ingen merkelapper ennå. Trykk på pluss for å lage den første.</p>}
           {tagError && <p className="form-error" role="alert"><AlertTriangle />{tagError}</p>}
         </section>
-        <div className="detail-actions"><button className="secondary-button" onClick={() => setEditing(true)}><Pencil /> Rediger</button><button className="secondary-button" onClick={() => void add()} disabled={busy}><Plus /> Legg til</button><button className="primary-button" onClick={() => void onDrink(wine)} disabled={!wine.availableCount}><WineIcon /> Drikk én</button></div>
+        {showAddForm && <form className="detail-add-form" onSubmit={add}>
+          <div className="detail-add-form__heading"><span className="eyebrow">Ny flaske</span><h3>Legg til i vinskapet</h3><p>Datoen er satt til i dag. Pris er valgfritt.</p></div>
+          <PurchaseFields
+            {...purchase}
+            compact
+            error={purchaseError}
+            onPurchaseDateChange={(purchaseDate) => { setPurchase((current) => ({ ...current, purchaseDate })); setPurchaseError(null); }}
+            onPurchasePriceChange={(purchasePrice) => { setPurchase((current) => ({ ...current, purchasePrice })); setPurchaseError(null); }}
+          />
+          <div className="button-row"><button className="text-button" type="button" onClick={() => setShowAddForm(false)} disabled={busy}>Avbryt</button><button className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Plus />} Legg til flaske</button></div>
+        </form>}
+        <div className="detail-actions"><button className="secondary-button" type="button" onClick={() => { setShowAddForm(false); setEditing(true); }}><Pencil /> Rediger</button><button className="secondary-button" type="button" aria-expanded={showAddForm} onClick={() => showAddForm ? setShowAddForm(false) : openAddForm()} disabled={busy}>{showAddForm ? <X /> : <Plus />} {showAddForm ? "Lukk" : "Legg til"}</button><button className="primary-button" type="button" onClick={() => void onDrink(wine)} disabled={!wine.availableCount}><WineIcon /> Drikk én</button></div>
       </>}
     </Modal>
   );

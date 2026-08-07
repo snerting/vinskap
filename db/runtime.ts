@@ -70,6 +70,8 @@ const SCHEMA_STATEMENTS = [
     status TEXT NOT NULL DEFAULT 'available' CHECK(status IN ('available', 'consumed')),
     added_by TEXT NOT NULL REFERENCES users(id),
     added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    purchase_date TEXT NOT NULL DEFAULT CURRENT_DATE CHECK(date(purchase_date) = purchase_date),
+    price_nok_ore INTEGER NOT NULL DEFAULT 0 CHECK(typeof(price_nok_ore) = 'integer' AND price_nok_ore BETWEEN 0 AND 9999999),
     consumed_by TEXT REFERENCES users(id),
     consumed_at TEXT,
     consumption_id TEXT

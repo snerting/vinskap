@@ -108,6 +108,8 @@ export const bottles = sqliteTable(
     status: text("status").notNull().default("available"),
     addedBy: text("added_by").notNull().references(() => users.id),
     addedAt: text("added_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+    purchaseDate: text("purchase_date").notNull().default(sql`CURRENT_DATE`),
+    priceNokOre: integer("price_nok_ore").notNull().default(0),
     consumedBy: text("consumed_by").references(() => users.id),
     consumedAt: text("consumed_at"),
     consumptionId: text("consumption_id"),
@@ -115,6 +117,11 @@ export const bottles = sqliteTable(
   (table) => [
     index("idx_bottles_cellar_status_vintage").on(table.cellarId, table.status, table.vintageId),
     check("bottles_status_check", sql`${table.status} IN ('available', 'consumed')`),
+    check("bottles_purchase_date_check", sql`date(${table.purchaseDate}) = ${table.purchaseDate}`),
+    check(
+      "bottles_price_nok_ore_check",
+      sql`typeof(${table.priceNokOre}) = 'integer' AND ${table.priceNokOre} BETWEEN 0 AND 9999999`,
+    ),
   ],
 );
 

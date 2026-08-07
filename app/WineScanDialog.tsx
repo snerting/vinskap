@@ -32,6 +32,11 @@ import {
   type LabelImageType,
 } from "@/lib/image-quality";
 import type { WineCandidate, WineIdentification } from "@/lib/wine-identification";
+import PurchaseFields, {
+  defaultPurchaseDetails,
+  purchaseDetailsError,
+  type PurchaseDetails,
+} from "./PurchaseFields";
 
 type ScanWine = { vintageId: string };
 type KnownLookup = {
@@ -90,7 +95,7 @@ type CapturedImage = {
   uploaded?: UploadedImage;
 };
 
-type WineForm = {
+type WineForm = PurchaseDetails & {
   name: string;
   producer: string;
   wineType: string;
@@ -175,7 +180,19 @@ function ScanProgress({ active }: { active: "barcode" | "front" | "back" | "anal
 }
 
 function emptyForm(): WineForm {
-  return { name: "", producer: "", wineType: "red", country: "", region: "", grapes: "", vintage: String(new Date().getFullYear()), count: 1, drinkStart: "", drinkEnd: "" };
+  return {
+    name: "",
+    producer: "",
+    wineType: "red",
+    country: "",
+    region: "",
+    grapes: "",
+    vintage: String(new Date().getFullYear()),
+    count: 1,
+    drinkStart: "",
+    drinkEnd: "",
+    ...defaultPurchaseDetails(),
+  };
 }
 
 function candidateWineType(value: string | null): string {
@@ -201,11 +218,26 @@ function formFromCandidate(candidate: WineCandidate): WineForm {
     count: 1,
     drinkStart: candidate.drinkFromYear ? `${candidate.drinkFromYear}-01` : "",
     drinkEnd: candidate.drinkToYear ? `${candidate.drinkToYear}-12` : "",
+    ...defaultPurchaseDetails(),
   };
 }
 
 function formFromProduct(product: ProductSuggestion): WineForm {
   return { ...emptyForm(), name: product.name, producer: product.producer, wineType: product.wineType, country: product.country, region: product.region, grapes: product.grapes.join(", ") };
+}
+
+function identificationFields(form: WineForm): string {
+  return JSON.stringify({
+    name: form.name,
+    producer: form.producer,
+    wineType: form.wineType,
+    country: form.country,
+    region: form.region,
+    grapes: form.grapes,
+    vintage: form.vintage,
+    drinkStart: form.drinkStart,
+    drinkEnd: form.drinkEnd,
+  });
 }
 
 function labelName(type: LabelImageType): string {
@@ -229,6 +261,8 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
   const [selectedCandidate, setSelectedCandidate] = useState<WineCandidate | null>(null);
   const [form, setForm] = useState<WineForm>(emptyForm);
   const [candidateBaseline, setCandidateBaseline] = useState<WineForm | null>(null);
+  const [knownPurchase, setKnownPurchase] = useState<PurchaseDetails>(defaultPurchaseDetails);
+  const [purchaseError, setPurchaseError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const stopCamera = useCallback(() => { controlsRef.current?.stop(); controlsRef.current = null; }, []);
@@ -260,6 +294,8 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
       if (result.kind === "known") {
         setKnown(result);
         setSelectedVintage(result.vintages[0]?.vintageId ?? "");
+        setKnownPurchase(defaultPurchaseDetails());
+        setPurchaseError(null);
         setMode("known");
       } else if (result.kind === "identification") {
         showIdentification(result.runId, result.identification);
@@ -308,9 +344,14 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
     if (!known) return;
     const selected = known.vintages.find((vintage) => vintage.vintageId === selectedVintage);
     if (!selected) return;
+    const validationError = purchaseDetailsError(knownPurchase);
+    if (validationError) {
+      setPurchaseError(validationError);
+      return;
+    }
     setBusy(true);
     try {
-      await action({ action: "addWine", ...known.product, vintage: selected.vintage, count: 1 });
+      await action({ action: "addWine", ...known.product, vintage: selected.vintage, count: 1, ...knownPurchase });
       await refresh(true);
       close();
     } finally { setBusy(false); }
@@ -398,6 +439,7 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
     setSelectedCandidate(candidate);
     setForm(next);
     setCandidateBaseline(next);
+    setPurchaseError(null);
     setMode("form");
   };
 
@@ -406,11 +448,17 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
     setSelectedCandidate(null);
     setCandidateBaseline(null);
     setForm(next);
+    setPurchaseError(null);
     setMode("form");
   };
 
   const saveWine = async (event: FormEvent) => {
     event.preventDefault();
+    const validationError = purchaseDetailsError(form);
+    if (validationError) {
+      setPurchaseError(validationError);
+      return;
+    }
     setBusy(true);
     try {
       const source = selectedCandidate && identification
@@ -425,7 +473,7 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
         imageUrl: captured.find((image) => image.labelType === "front")?.uploaded?.url ?? productSuggestion?.imageUrl ?? null,
         identificationRunId: selectedCandidate ? runId : undefined,
         identificationCandidateId: selectedCandidate?.candidateId,
-        candidateEdited: candidateBaseline ? JSON.stringify(form) !== JSON.stringify(candidateBaseline) : false,
+        candidateEdited: candidateBaseline ? identificationFields(form) !== identificationFields(candidateBaseline) : false,
       });
       await refresh(true);
       close();
@@ -454,7 +502,20 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
 
       {mode === "error" && <><ScanProgress active="barcode" /><div className="scan-step"><div className="step-icon step-icon--warning"><AlertTriangle /></div><h3>Vi trenger en annen vei</h3><p>{message}</p>{codeReadout}<div className="button-row"><button className="secondary-button" type="button" onClick={() => setMode("camera")}><Camera /> Prøv kamera igjen</button><button className="primary-button" type="button" onClick={() => setMode("manual")}><Keyboard /> Skriv inn kode</button></div><button className="text-button manual-fallback" type="button" onClick={openManual}>Registrer vin manuelt</button></div></>}
 
-      {mode === "known" && known && <><ScanProgress active="confirm" /><div className="scan-result"><div className="found-banner"><CircleCheck /><span><small>Finnes i vinskapet – velg årgang</small><b>{known.product.name}</b><em>{known.product.producer || "Produsent ikke oppgitt"}</em></span></div>{codeReadout}<fieldset className="vintage-picker"><legend>Velg riktig årgang</legend>{known.vintages.map((vintage) => <label key={vintage.vintageId} className={selectedVintage === vintage.vintageId ? "selected" : ""} aria-label={`Velg årgang ${vintage.vintage}`}><input type="radio" name="known-vintage" checked={selectedVintage === vintage.vintageId} onChange={() => setSelectedVintage(vintage.vintageId)} /><span><b>{vintage.vintage}</b><small>{vintage.availableCount} på lager · {vintage.drinkEnd ? `drikk innen ${vintage.drinkEnd.slice(0, 4)}` : "ukjent drikkeperiode"}</small></span></label>)}</fieldset><div className="known-actions"><button className="secondary-button" type="button" disabled={busy || !selectedKnown} onClick={() => void addKnown()}><Plus /> Legg til flaske</button><button className="primary-button" type="button" disabled={busy || !selectedKnown?.availableCount || !selectedKnownWine} onClick={() => selectedKnown && void onDrink(selectedKnown.vintageId)}><WineIcon /> Drikk én</button><button className="text-button" type="button" disabled={!selectedKnownWine} onClick={() => selectedKnown && onOpenWine(selectedKnown.vintageId)}>Se detaljer</button></div><div className="different-vintage"><b>Finner du ikke riktig årgang?</b><p>Ta bilder av etiketten, så hjelper vi deg videre.</p><button className="secondary-button" type="button" onClick={() => setMode("labels")}><Camera /> Ta etikettbilder</button></div></div></>}
+      {mode === "known" && known && <><ScanProgress active="confirm" /><div className="scan-result">
+        <div className="found-banner"><CircleCheck /><span><small>Finnes i vinskapet – velg årgang</small><b>{known.product.name}</b><em>{known.product.producer || "Produsent ikke oppgitt"}</em></span></div>
+        {codeReadout}
+        <fieldset className="vintage-picker"><legend>Velg riktig årgang</legend>{known.vintages.map((vintage) => <label key={vintage.vintageId} className={selectedVintage === vintage.vintageId ? "selected" : ""} aria-label={`Velg årgang ${vintage.vintage}`}><input type="radio" name="known-vintage" checked={selectedVintage === vintage.vintageId} onChange={() => setSelectedVintage(vintage.vintageId)} /><span><b>{vintage.vintage}</b><small>{vintage.availableCount} på lager · {vintage.drinkEnd ? `drikk innen ${vintage.drinkEnd.slice(0, 4)}` : "ukjent drikkeperiode"}</small></span></label>)}</fieldset>
+        <PurchaseFields
+          {...knownPurchase}
+          compact
+          error={purchaseError}
+          onPurchaseDateChange={(purchaseDate) => { setKnownPurchase((current) => ({ ...current, purchaseDate })); setPurchaseError(null); }}
+          onPurchasePriceChange={(purchasePrice) => { setKnownPurchase((current) => ({ ...current, purchasePrice })); setPurchaseError(null); }}
+        />
+        <div className="known-actions"><button className="secondary-button" type="button" disabled={busy || !selectedKnown} onClick={() => void addKnown()}><Plus /> Legg til flaske</button><button className="primary-button" type="button" disabled={busy || !selectedKnown?.availableCount || !selectedKnownWine} onClick={() => selectedKnown && void onDrink(selectedKnown.vintageId)}><WineIcon /> Drikk én</button><button className="text-button" type="button" disabled={!selectedKnownWine} onClick={() => selectedKnown && onOpenWine(selectedKnown.vintageId)}>Se detaljer</button></div>
+        <div className="different-vintage"><b>Finner du ikke riktig årgang?</b><p>Ta bilder av etiketten, så hjelper vi deg videre.</p><button className="secondary-button" type="button" onClick={() => setMode("labels")}><Camera /> Ta etikettbilder</button></div>
+      </div></>}
 
       {mode === "labels" && <><ScanProgress active={!front ? "front" : !back ? "back" : "analysis"} /><div className="label-capture"><header><span className="eyebrow">Etikettbilder</span><h3>Ta bilde av begge etikettene</h3><p>Hold flasken i godt lys, og få med hele etiketten.</p></header>{message && <div className="inline-alert" role="status"><AlertTriangle aria-hidden="true" /><span>{message}</span></div>}<div className="label-grid">{(["front", "back"] as const).map((type) => {
         const image = captured.find((item) => item.labelType === type);
@@ -465,7 +526,29 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
 
       {mode === "candidates" && identification && <><ScanProgress active="confirm" /><div className="candidate-results"><header><span className="eyebrow">{identification.status === "ambiguous" ? "Flere forslag" : identification.candidates.length ? "Forslag" : "Ikke funnet"}</span><h3>{identification.candidates.length ? "Er dette riktig vin?" : "Vi klarte ikke å finne vinen"}</h3><p>{identification.candidates.length ? (identification.status === "ambiguous" ? "Velg det forslaget som stemmer best med flasken." : "Sjekk navn og årgang før du fortsetter.") : "Ta nye bilder eller registrer vinen manuelt."}</p></header>{(identification.warnings.length > 0 || identification.missingInformation.length > 0) && identification.candidates.length > 0 && <div className="inline-alert"><AlertTriangle /><span>Noen opplysninger mangler eller er usikre. Sjekk detaljene før du fortsetter.</span></div>}{identification.candidates.map((candidate) => <CandidateCard key={candidate.candidateId} candidate={candidate} identification={identification} onChoose={() => chooseCandidate(candidate)} />)}<div className="candidate-actions"><button className="secondary-button" type="button" onClick={() => setMode("labels")}><Camera /> Ta nye bilder</button><button className="text-button" type="button" onClick={openManual}>Registrer manuelt</button></div></div></>}
 
-      {mode === "form" && <><ScanProgress active="confirm" /><form className="scan-form identification-form" onSubmit={saveWine}><div className="identification-form__intro"><span className="eyebrow">{selectedCandidate || productSuggestion ? "Sjekk opplysningene" : "Legg til vin"}</span><h3>{selectedCandidate || productSuggestion ? "Stemmer dette?" : "Opplysninger om vinen"}</h3><p>{selectedCandidate || productSuggestion ? "Du kan endre det som ikke stemmer." : "Fyll inn det du vet. Du kan endre dette senere."}</p></div>{message && <div className="inline-alert"><AlertTriangle /><span>{message}</span></div>}<div className="form-grid"><label className="full-field">Navn på vinen<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required /></label><label>Produsent<input value={form.producer} onChange={(event) => setForm({ ...form, producer: event.target.value })} /></label><label>Vintype<select value={form.wineType} onChange={(event) => setForm({ ...form, wineType: event.target.value })}>{Object.entries(wineTypeCopy).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Land<input value={form.country} onChange={(event) => setForm({ ...form, country: event.target.value })} /></label><label>Region<input value={form.region} onChange={(event) => setForm({ ...form, region: event.target.value })} /></label><label className="full-field">Druer<input value={form.grapes} onChange={(event) => setForm({ ...form, grapes: event.target.value })} /></label><label>Årgang<input inputMode="numeric" value={form.vintage} onChange={(event) => setForm({ ...form, vintage: event.target.value.replace(/[^\dA-Za-zæøåÆØÅ.]/g, "").slice(0, 7) })} /></label><div className="quantity-field"><span className="field-label">Antall flasker</span><span className="inline-quantity"><button type="button" onClick={() => setForm({ ...form, count: Math.max(1, form.count - 1) })} aria-label="Reduser antall"><Minus /></button><b>{form.count}</b><button type="button" onClick={() => setForm({ ...form, count: Math.min(99, form.count + 1) })} aria-label="Øk antall"><Plus /></button></span></div>{selectedCandidate && <><label>Drikk fra<input type="month" value={form.drinkStart} onChange={(event) => setForm({ ...form, drinkStart: event.target.value })} /></label><label>Drikk til<input type="month" value={form.drinkEnd} onChange={(event) => setForm({ ...form, drinkEnd: event.target.value })} /></label></>}</div><button className="primary-button save-wine-button" disabled={busy || !form.name.trim()}>{busy ? <LoaderCircle className="spin" /> : <Check />} Legg til {form.count} {form.count === 1 ? "flaske" : "flasker"}</button></form></>}
+      {mode === "form" && <><ScanProgress active="confirm" /><form className="scan-form identification-form" onSubmit={saveWine}>
+        <div className="identification-form__intro"><span className="eyebrow">{selectedCandidate || productSuggestion ? "Sjekk opplysningene" : "Legg til vin"}</span><h3>{selectedCandidate || productSuggestion ? "Stemmer dette?" : "Opplysninger om vinen"}</h3><p>{selectedCandidate || productSuggestion ? "Du kan endre det som ikke stemmer." : "Fyll inn det du vet. Du kan endre dette senere."}</p></div>
+        {message && <div className="inline-alert"><AlertTriangle /><span>{message}</span></div>}
+        <div className="form-grid">
+          <label className="full-field">Navn på vinen<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required /></label>
+          <label>Produsent<input value={form.producer} onChange={(event) => setForm({ ...form, producer: event.target.value })} /></label>
+          <label>Vintype<select value={form.wineType} onChange={(event) => setForm({ ...form, wineType: event.target.value })}>{Object.entries(wineTypeCopy).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+          <label>Land<input value={form.country} onChange={(event) => setForm({ ...form, country: event.target.value })} /></label>
+          <label>Region<input value={form.region} onChange={(event) => setForm({ ...form, region: event.target.value })} /></label>
+          <label className="full-field">Druer<input value={form.grapes} onChange={(event) => setForm({ ...form, grapes: event.target.value })} /></label>
+          <label>Årgang<input inputMode="numeric" value={form.vintage} onChange={(event) => setForm({ ...form, vintage: event.target.value.replace(/[^\dA-Za-zæøåÆØÅ.]/g, "").slice(0, 7) })} /></label>
+          <div className="quantity-field"><span className="field-label">Antall flasker</span><span className="inline-quantity"><button type="button" onClick={() => setForm({ ...form, count: Math.max(1, form.count - 1) })} aria-label="Reduser antall"><Minus /></button><b>{form.count}</b><button type="button" onClick={() => setForm({ ...form, count: Math.min(99, form.count + 1) })} aria-label="Øk antall"><Plus /></button></span></div>
+          <PurchaseFields
+            purchaseDate={form.purchaseDate}
+            purchasePrice={form.purchasePrice}
+            error={purchaseError}
+            onPurchaseDateChange={(purchaseDate) => { setForm((current) => ({ ...current, purchaseDate })); setPurchaseError(null); }}
+            onPurchasePriceChange={(purchasePrice) => { setForm((current) => ({ ...current, purchasePrice })); setPurchaseError(null); }}
+          />
+          {selectedCandidate && <><label>Drikk fra<input type="month" value={form.drinkStart} onChange={(event) => setForm({ ...form, drinkStart: event.target.value })} /></label><label>Drikk til<input type="month" value={form.drinkEnd} onChange={(event) => setForm({ ...form, drinkEnd: event.target.value })} /></label></>}
+        </div>
+        <button className="primary-button save-wine-button" disabled={busy || !form.name.trim()}>{busy ? <LoaderCircle className="spin" /> : <Check />} Legg til {form.count} {form.count === 1 ? "flaske" : "flasker"}</button>
+      </form></>}
     </Modal>
   );
 }
