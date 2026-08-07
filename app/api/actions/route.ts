@@ -5,6 +5,7 @@ import { isValidPurchaseDate, parsePurchasePriceOre, todayInTimeZone } from "@/l
 export const dynamic = "force-dynamic";
 
 type Payload = Record<string, unknown>;
+const REMOVAL_REASONS = new Set(["given_away", "broken", "other"]);
 
 function fail(message: string, status = 400): never {
   const error = new Error(message);
@@ -276,6 +277,39 @@ export async function POST(request: Request) {
         fail("Flasken ble akkurat brukt av et annet medlem. Beholdningen er oppdatert.", 409);
       }
       return Response.json({ ok: true, consumptionId, bottleId: bottle.id });
+    }
+
+    if (action === "removeBottle") {
+      const vintageId = required(body.vintageId, "Årgang", 80);
+      const removalReason = text(body.reason, 30);
+      if (!REMOVAL_REASONS.has(removalReason)) {
+        fail("Velg hvorfor flasken fjernes.");
+      }
+
+      const bottle = await database
+        .prepare(`SELECT id FROM bottles WHERE cellar_id = ? AND vintage_id = ? AND status = 'available'
+          ORDER BY added_at ASC, id ASC LIMIT 1`)
+        .bind(cellarId, vintageId)
+        .first<{ id: string }>();
+      if (!bottle) {
+        const wine = await database.prepare(`SELECT 1 AS found FROM wine_vintages v
+          JOIN wine_products p ON p.id = v.product_id
+          WHERE v.id = ? AND p.cellar_id = ? LIMIT 1`)
+          .bind(vintageId, cellarId)
+          .first();
+        if (!wine) fail("Vinen finnes ikke i dette vinskapet.", 404);
+        fail("Det er ingen tilgjengelige flasker å fjerne.", 409);
+      }
+
+      const result = await database.prepare(`UPDATE bottles
+        SET status = 'removed', removed_by = ?, removed_at = CURRENT_TIMESTAMP, removal_reason = ?
+        WHERE id = ? AND cellar_id = ? AND status = 'available'`)
+        .bind(user.userId, removalReason, bottle.id, cellarId)
+        .run();
+      if (Number(result.meta?.changes ?? 0) !== 1) {
+        fail("Flasken ble akkurat endret av et annet medlem. Beholdningen er oppdatert.", 409);
+      }
+      return Response.json({ ok: true, bottleId: bottle.id, reason: removalReason });
     }
 
     if (action === "rateConsumption") {

@@ -67,14 +67,21 @@ const SCHEMA_STATEMENTS = [
     id TEXT PRIMARY KEY NOT NULL,
     cellar_id TEXT NOT NULL REFERENCES cellars(id) ON DELETE CASCADE,
     vintage_id TEXT NOT NULL REFERENCES wine_vintages(id),
-    status TEXT NOT NULL DEFAULT 'available' CHECK(status IN ('available', 'consumed')),
+    status TEXT NOT NULL DEFAULT 'available' CHECK(status IN ('available', 'consumed', 'removed')),
     added_by TEXT NOT NULL REFERENCES users(id),
     added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     purchase_date TEXT NOT NULL DEFAULT CURRENT_DATE CHECK(date(purchase_date) = purchase_date),
     price_nok_ore INTEGER NOT NULL DEFAULT 0 CHECK(typeof(price_nok_ore) = 'integer' AND price_nok_ore BETWEEN 0 AND 9999999),
     consumed_by TEXT REFERENCES users(id),
     consumed_at TEXT,
-    consumption_id TEXT
+    consumption_id TEXT,
+    removed_by TEXT REFERENCES users(id),
+    removed_at TEXT,
+    removal_reason TEXT CHECK(removal_reason IS NULL OR removal_reason IN ('given_away', 'broken', 'other')),
+    CHECK(
+      (status = 'removed' AND removed_by IS NOT NULL AND removed_at IS NOT NULL AND removal_reason IS NOT NULL)
+      OR (status <> 'removed' AND removed_by IS NULL AND removed_at IS NULL AND removal_reason IS NULL)
+    )
   )`,
   `CREATE TABLE IF NOT EXISTS consumptions (
     id TEXT PRIMARY KEY NOT NULL,

@@ -50,6 +50,7 @@ type Tab = "home" | "wines" | "scan" | "profile";
 type InventoryTab = "available" | "consumed";
 type Theme = "light" | "dark";
 type WineSort = "priority" | "drinkEnd" | "name" | "producer" | "country" | "region" | "grape" | "type" | "vintageDesc" | "vintageAsc" | "countDesc" | "recent";
+type BottleRemovalReason = "given_away" | "broken" | "other";
 
 type AppUser = { id: string; email: string; displayName: string; isDemo: boolean };
 type Cellar = { id: string; name: string; createdBy: string; membershipRole: string; role: string; joinedAt: string };
@@ -957,6 +958,9 @@ function WineDetail({ wine, tags, action, refresh, onClose, onDrink }: { wine: W
   const [showAddForm, setShowAddForm] = useState(false);
   const [purchase, setPurchase] = useState<PurchaseDetails>(defaultPurchaseDetails);
   const [purchaseError, setPurchaseError] = useState<string | null>(null);
+  const [showRemoveForm, setShowRemoveForm] = useState(false);
+  const [removalReason, setRemovalReason] = useState<BottleRemovalReason>("other");
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const [showTagCreator, setShowTagCreator] = useState(false);
   const [tagQuery, setTagQuery] = useState("");
   const [tagBusy, setTagBusy] = useState(false);
@@ -995,7 +999,16 @@ function WineDetail({ wine, tags, action, refresh, onClose, onDrink }: { wine: W
   const openAddForm = () => {
     setPurchase(defaultPurchaseDetails());
     setPurchaseError(null);
+    setShowRemoveForm(false);
+    setRemoveError(null);
     setShowAddForm(true);
+  };
+  const openRemoveForm = () => {
+    setShowAddForm(false);
+    setPurchaseError(null);
+    setRemovalReason("other");
+    setRemoveError(null);
+    setShowRemoveForm(true);
   };
   const add = async (event: FormEvent) => {
     event.preventDefault();
@@ -1012,6 +1025,22 @@ function WineDetail({ wine, tags, action, refresh, onClose, onDrink }: { wine: W
       setPurchase(defaultPurchaseDetails());
     } catch (caught) {
       setPurchaseError(caught instanceof Error ? caught.message : "Flasken kunne ikke legges til.");
+    } finally { setBusy(false); }
+  };
+  const removeBottle = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!wine.availableCount) {
+      setRemoveError("Det er ingen flasker å fjerne.");
+      return;
+    }
+    setBusy(true);
+    setRemoveError(null);
+    try {
+      await action({ action: "removeBottle", vintageId: wine.vintageId, reason: removalReason });
+      await refresh(true);
+      setShowRemoveForm(false);
+    } catch (caught) {
+      setRemoveError(caught instanceof Error ? caught.message : "Flasken kunne ikke fjernes.");
     } finally { setBusy(false); }
   };
   return (
@@ -1043,7 +1072,20 @@ function WineDetail({ wine, tags, action, refresh, onClose, onDrink }: { wine: W
           />
           <div className="button-row"><button className="text-button" type="button" onClick={() => setShowAddForm(false)} disabled={busy}>Avbryt</button><button className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Plus />} Legg til flaske</button></div>
         </form>}
-        <div className="detail-actions"><button className="secondary-button" type="button" onClick={() => { setShowAddForm(false); setEditing(true); }}><Pencil /> Rediger</button><button className="secondary-button" type="button" aria-expanded={showAddForm} onClick={() => showAddForm ? setShowAddForm(false) : openAddForm()} disabled={busy}>{showAddForm ? <X /> : <Plus />} {showAddForm ? "Lukk" : "Legg til"}</button><button className="primary-button" type="button" onClick={() => void onDrink(wine)} disabled={!wine.availableCount}><WineIcon /> Drikk én</button></div>
+        {showRemoveForm && <form className="detail-remove-form" onSubmit={removeBottle}>
+          <div className="detail-remove-form__heading"><span className="eyebrow">Fjern flaske</span><h3>Fjern én fra beholdningen?</h3><p>Beholdningen reduseres med én. Flasken blir ikke registrert som drukket.</p></div>
+          <fieldset className="remove-reason-picker">
+            <legend>Hvorfor fjernes flasken?</legend>
+            {([
+              ["given_away", "Gitt bort"],
+              ["broken", "Knust eller skadet"],
+              ["other", "Annet"],
+            ] as const).map(([value, label]) => <label key={value} className={removalReason === value ? "selected" : ""}><input type="radio" name="removal-reason" value={value} checked={removalReason === value} onChange={() => { setRemovalReason(value); setRemoveError(null); }} /><span>{label}</span></label>)}
+          </fieldset>
+          {removeError && <p className="form-error" role="alert"><AlertTriangle />{removeError}</p>}
+          <div className="button-row"><button className="text-button" type="button" onClick={() => setShowRemoveForm(false)} disabled={busy}>Avbryt</button><button className="danger-button" disabled={busy || !wine.availableCount}>{busy ? <LoaderCircle className="spin" /> : <Trash2 />} Fjern flaske</button></div>
+        </form>}
+        <div className="detail-actions"><button className="secondary-button" type="button" onClick={() => { setShowAddForm(false); setShowRemoveForm(false); setEditing(true); }}><Pencil /> Rediger</button><button className="secondary-button" type="button" aria-expanded={showAddForm} onClick={() => showAddForm ? setShowAddForm(false) : openAddForm()} disabled={busy}>{showAddForm ? <X /> : <Plus />} {showAddForm ? "Lukk" : "Legg til"}</button><button className="secondary-button detail-remove-button" type="button" aria-expanded={showRemoveForm} onClick={() => showRemoveForm ? setShowRemoveForm(false) : openRemoveForm()} disabled={busy || !wine.availableCount}>{showRemoveForm ? <X /> : <Trash2 />} {showRemoveForm ? "Lukk" : "Fjern"}</button><button className="primary-button" type="button" onClick={() => void onDrink(wine)} disabled={!wine.availableCount}><WineIcon /> Drikk én</button></div>
       </>}
     </Modal>
   );

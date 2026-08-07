@@ -75,6 +75,43 @@ test("conditional drink operation consumes exactly one and never goes negative",
   db.close();
 });
 
+test("removing a bottle changes the oldest available bottle without creating consumption history", async () => {
+  const db = await database();
+  db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A'),('u2','b@example.no','B')");
+  db.run("INSERT INTO cellars (id,name,created_by) VALUES ('c1','A sitt','u1'),('c2','B sitt','u2')");
+  db.run("INSERT INTO wine_products (id,cellar_id,barcode,name) VALUES ('p1','c1','7090057530011','Vin A'),('p2','c2','7090057530011','Vin B')");
+  db.run("INSERT INTO wine_vintages (id,product_id,vintage_label) VALUES ('v1','p1','2020'),('v2','p2','2020')");
+  db.run(`INSERT INTO bottles (id,cellar_id,vintage_id,added_by,added_at)
+    VALUES ('b-new','c1','v1','u1','2026-08-02 10:00:00'),
+           ('b-old','c1','v1','u1','2026-08-01 10:00:00'),
+           ('b-other-cellar','c2','v2','u2','2026-07-01 10:00:00')`);
+
+  const selected = db.exec(`SELECT id FROM bottles
+    WHERE cellar_id='c1' AND vintage_id='v1' AND status='available'
+    ORDER BY added_at ASC, id ASC LIMIT 1`)[0].values[0][0];
+  assert.equal(selected, "b-old");
+
+  db.run(`UPDATE bottles
+    SET status='removed',removed_by='u1',removed_at=CURRENT_TIMESTAMP,removal_reason='given_away'
+    WHERE id=? AND cellar_id='c1' AND status='available'`, [selected]);
+  assert.equal(db.getRowsModified(), 1);
+
+  const removed = db.exec(`SELECT status,removed_by,removal_reason,removed_at IS NOT NULL
+    FROM bottles WHERE id='b-old'`)[0].values[0];
+  assert.deepEqual(removed, ["removed", "u1", "given_away", 1]);
+  const untouched = db.exec("SELECT id,status FROM bottles WHERE id IN ('b-new','b-other-cellar') ORDER BY id")[0].values;
+  assert.deepEqual(untouched, [["b-new", "available"], ["b-other-cellar", "available"]]);
+  assert.equal(db.exec("SELECT COUNT(*) FROM consumptions")[0].values[0][0], 0);
+
+  db.run(`UPDATE bottles SET status='removed',removed_by='u1',removed_at=CURRENT_TIMESTAMP,removal_reason='other'
+    WHERE id='b-old' AND cellar_id='c1' AND status='available'`);
+  assert.equal(db.getRowsModified(), 0);
+  assert.throws(() => db.run(`UPDATE bottles SET removal_reason='sold' WHERE id='b-old'`), /CHECK constraint failed/i);
+  assert.throws(() => db.run(`UPDATE bottles SET status='removed' WHERE id='b-new'`), /CHECK constraint failed/i);
+  assert.throws(() => db.run(`UPDATE bottles SET removed_by='u1' WHERE id='b-new'`), /CHECK constraint failed/i);
+  db.close();
+});
+
 test("bottles persist purchase date and exact NOK price per bottle", async () => {
   const db = await database();
   db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A')");

@@ -113,10 +113,31 @@ export const bottles = sqliteTable(
     consumedBy: text("consumed_by").references(() => users.id),
     consumedAt: text("consumed_at"),
     consumptionId: text("consumption_id"),
+    removedBy: text("removed_by").references(() => users.id),
+    removedAt: text("removed_at"),
+    removalReason: text("removal_reason"),
   },
   (table) => [
     index("idx_bottles_cellar_status_vintage").on(table.cellarId, table.status, table.vintageId),
-    check("bottles_status_check", sql`${table.status} IN ('available', 'consumed')`),
+    check("bottles_status_check", sql`${table.status} IN ('available', 'consumed', 'removed')`),
+    check(
+      "bottles_removal_reason_check",
+      sql`${table.removalReason} IS NULL OR ${table.removalReason} IN ('given_away', 'broken', 'other')`,
+    ),
+    check(
+      "bottles_removal_state_check",
+      sql`(
+        ${table.status} = 'removed'
+        AND ${table.removedBy} IS NOT NULL
+        AND ${table.removedAt} IS NOT NULL
+        AND ${table.removalReason} IS NOT NULL
+      ) OR (
+        ${table.status} <> 'removed'
+        AND ${table.removedBy} IS NULL
+        AND ${table.removedAt} IS NULL
+        AND ${table.removalReason} IS NULL
+      )`,
+    ),
     check("bottles_purchase_date_check", sql`date(${table.purchaseDate}) = ${table.purchaseDate}`),
     check(
       "bottles_price_nok_ore_check",
