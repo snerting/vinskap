@@ -143,7 +143,7 @@ test("keeps the uncertain primary result when the optional fallback is unavailab
   assert.equal(calls, 2);
   assert.equal(result.usedFallback, false);
   assert.equal(result.identification.candidates[0].confidence, "low");
-  assert.match(result.identification.warnings.join(" "), /Reserveanalysen/);
+  assert.match(result.identification.warnings.join(" "), /usikre/);
 });
 
 test("cache hits skip the OpenAI callback", async () => {

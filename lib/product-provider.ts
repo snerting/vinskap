@@ -81,7 +81,7 @@ export class OpenFoodFactsProvider implements ProductProvider {
     if (!userAgent) {
       return {
         kind: "unavailable",
-        message: "Eksternt produktoppslag er ikke konfigurert. Du kan fortsatt registrere vinen manuelt.",
+        message: "Vi kunne ikke slå opp strekkoden akkurat nå. Ta bilder av etiketten eller registrer manuelt.",
       };
     }
 
@@ -106,13 +106,13 @@ export class OpenFoodFactsProvider implements ProductProvider {
       );
 
       if (response.status === 404) {
-        return { kind: "not_found", message: "Produktet finnes ikke hos datakilden." };
+        return { kind: "not_found", message: "Vi fant ikke vinen via strekkoden. Ta bilder av etiketten eller registrer manuelt." };
       }
       if (response.status === 429 || response.status === 503) {
         const retryAfter = Number(response.headers.get("retry-after"));
         return {
           kind: "unavailable",
-          message: "Produktdatakilden har for mange forespørsler akkurat nå.",
+          message: "Strekkodeoppslaget er midlertidig utilgjengelig. Ta bilder av etiketten eller registrer manuelt.",
           retryAfter: Number.isFinite(retryAfter) ? retryAfter : undefined,
         };
       }
@@ -124,11 +124,11 @@ export class OpenFoodFactsProvider implements ProductProvider {
       };
       const product = payload.product;
       if (!product || payload.status === "failure") {
-        return { kind: "not_found", message: "Produktet finnes ikke hos datakilden." };
+        return { kind: "not_found", message: "Vi fant ikke vinen via strekkoden. Ta bilder av etiketten eller registrer manuelt." };
       }
 
       const name = String(product.product_name ?? "").trim();
-      if (!name) return { kind: "not_found", message: "Produktet mangler et brukbart navn." };
+      if (!name) return { kind: "not_found", message: "Vi fant ikke nok opplysninger fra strekkoden. Ta bilder av etiketten eller registrer manuelt." };
 
       const categories = parseStringList(product.categories_tags);
       const origins = String(product.origins ?? "").split(",").map((part) => part.trim()).filter(Boolean);
@@ -152,7 +152,7 @@ export class OpenFoodFactsProvider implements ProductProvider {
     } catch {
       return {
         kind: "unavailable",
-        message: "Produktdatakilden er utilgjengelig. Du kan registrere vinen manuelt.",
+        message: "Strekkodeoppslaget er midlertidig utilgjengelig. Ta bilder av etiketten eller registrer manuelt.",
       };
     }
   }
@@ -175,15 +175,13 @@ export class UpcItemDbProvider implements ProductProvider {
       );
 
       if (response.status === 404) {
-        return { kind: "not_found", message: "Produktet finnes ikke hos UPCitemdb." };
+        return { kind: "not_found", message: "Vi fant ikke vinen via strekkoden. Ta bilder av etiketten eller registrer manuelt." };
       }
       if (response.status === 429 || response.status === 503) {
         const retryAfter = Number(response.headers.get("retry-after"));
         return {
           kind: "unavailable",
-          message: response.status === 429
-            ? "Gratisgrensen hos UPCitemdb er nådd. Du kan registrere vinen manuelt."
-            : "UPCitemdb er midlertidig utilgjengelig. Du kan registrere vinen manuelt.",
+          message: "Strekkodeoppslaget er midlertidig utilgjengelig. Ta bilder av etiketten eller registrer manuelt.",
           retryAfter: Number.isFinite(retryAfter) ? retryAfter : undefined,
         };
       }
@@ -197,10 +195,10 @@ export class UpcItemDbProvider implements ProductProvider {
         }>;
       };
       const item = payload.items?.[0];
-      if (!item) return { kind: "not_found", message: "Produktet finnes ikke hos UPCitemdb." };
+      if (!item) return { kind: "not_found", message: "Vi fant ikke vinen via strekkoden. Ta bilder av etiketten eller registrer manuelt." };
 
       const name = typeof item.title === "string" ? item.title.trim() : "";
-      if (!name) return { kind: "not_found", message: "Produktet mangler et brukbart navn hos UPCitemdb." };
+      if (!name) return { kind: "not_found", message: "Vi fant ikke nok opplysninger fra strekkoden. Ta bilder av etiketten eller registrer manuelt." };
 
       const producer = typeof item.brand === "string" ? item.brand.trim() : "";
       const category = typeof item.category === "string" ? item.category.trim() : "";
@@ -224,7 +222,7 @@ export class UpcItemDbProvider implements ProductProvider {
     } catch {
       return {
         kind: "unavailable",
-        message: "UPCitemdb er utilgjengelig. Du kan registrere vinen manuelt.",
+        message: "Strekkodeoppslaget er midlertidig utilgjengelig. Ta bilder av etiketten eller registrer manuelt.",
       };
     }
   }
@@ -248,14 +246,14 @@ export class FallbackProductProvider implements ProductProvider {
     if (primaryResult.kind === "not_found" && fallbackResult.kind === "not_found") {
       return {
         kind: "not_found",
-        message: "Produktet finnes verken hos Open Food Facts eller UPCitemdb. Du kan registrere vinen manuelt.",
+        message: "Vi fant ikke vinen via strekkoden. Ta bilder av etiketten eller registrer manuelt.",
       };
     }
 
     if (fallbackResult.kind === "unavailable") return fallbackResult;
     return {
       kind: "unavailable",
-      message: "UPCitemdb fant ikke produktet, og Open Food Facts var utilgjengelig. Du kan registrere vinen manuelt.",
+      message: "Strekkodeoppslaget er midlertidig utilgjengelig. Ta bilder av etiketten eller registrer manuelt.",
       retryAfter: primaryResult.kind === "unavailable" ? primaryResult.retryAfter : undefined,
     };
   }

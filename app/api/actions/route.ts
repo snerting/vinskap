@@ -122,7 +122,7 @@ export async function POST(request: Request) {
       const identificationCandidateId = text(body.identificationCandidateId, 80);
       let identificationCandidate: Record<string, unknown> | null = null;
       if (identificationRunId || identificationCandidateId) {
-        if (!identificationRunId || !identificationCandidateId) fail("Analysekoblingen er ufullstendig.");
+        if (!identificationRunId || !identificationCandidateId) fail("Forslaget kunne ikke lagres. Prøv på nytt eller registrer manuelt.");
         const candidateRow = await database.prepare(`SELECT c.payload_json AS payloadJson,
           (SELECT li.id FROM label_images li WHERE li.analysis_run_id = r.id AND li.cellar_id = r.cellar_id
             AND li.label_type = 'front' ORDER BY li.created_at ASC LIMIT 1) AS frontImageId,
@@ -131,11 +131,11 @@ export async function POST(request: Request) {
           WHERE r.id = ? AND c.candidate_id = ? AND r.cellar_id = ? AND r.status = 'completed' LIMIT 1`)
           .bind(identificationRunId, identificationCandidateId, cellarId)
           .first<{ payloadJson: string; frontImageId: string | null; sourceUrl: string | null }>();
-        if (!candidateRow) fail("Vinkandidaten finnes ikke i dette vinskapet.", 404);
+        if (!candidateRow) fail("Forslaget kunne ikke lagres. Prøv på nytt eller registrer manuelt.", 404);
         try {
           identificationCandidate = JSON.parse(candidateRow.payloadJson) as Record<string, unknown>;
         } catch {
-          fail("Vinkandidaten har ugyldige data.", 409);
+          fail("Forslaget kunne ikke lagres. Prøv på nytt eller registrer manuelt.", 409);
         }
         imageUrl = candidateRow.frontImageId ? `/api/label-images/${candidateRow.frontImageId}` : imageUrl;
         sourceUrl = candidateRow.sourceUrl;

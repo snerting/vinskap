@@ -78,11 +78,11 @@ function textFromResponse(payload: Record<string, unknown>): string {
     for (const contentValue of item.content) {
       if (!contentValue || typeof contentValue !== "object") continue;
       const content = contentValue as Record<string, unknown>;
-      if (content.type === "refusal") throw new WineIdentificationError("refused", "Bildeanalysen kunne ikke behandle forespørselen.", 422);
+      if (content.type === "refusal") throw new WineIdentificationError("refused", "Vi kunne ikke bruke disse bildene. Prøv nye bilder eller registrer manuelt.", 422);
       if (content.type === "output_text" && typeof content.text === "string") return content.text;
     }
   }
-  throw new WineIdentificationError("invalid_response", "Bildeanalysen ga ikke et gyldig svar.", 502);
+  throw new WineIdentificationError("invalid_response", "Vi klarte ikke å lese etiketten denne gangen. Prøv igjen eller registrer manuelt.", 502);
 }
 
 function webSources(payload: Record<string, unknown>): Array<{ url: string; title: string }> {
@@ -187,39 +187,39 @@ async function requestOnce(
     });
   } catch (error) {
     if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
-      throw new WineIdentificationError("timeout", "Bildeanalysen tok for lang tid. Prøv igjen.", 504);
+      throw new WineIdentificationError("timeout", "Det tok for lang tid å finne vinen. Prøv igjen.", 504);
     }
-    throw new WineIdentificationError("upstream", "Bildeanalysen er midlertidig utilgjengelig.", 502);
+    throw new WineIdentificationError("upstream", "Vi kan ikke lese etiketten akkurat nå. Prøv igjen eller registrer manuelt.", 502);
   }
 
   if (response.status === 429) {
-    throw new WineIdentificationError("rate_limited", "Bildeanalysen har for mange forespørsler akkurat nå.", 429, parseRetryAfter(response));
+    throw new WineIdentificationError("rate_limited", "Det er stor pågang akkurat nå. Vent litt og prøv igjen.", 429, parseRetryAfter(response));
   }
   if (!response.ok) {
-    throw new WineIdentificationError("upstream", "Bildeanalysen er midlertidig utilgjengelig.", response.status >= 500 ? 502 : 422);
+    throw new WineIdentificationError("upstream", "Vi kan ikke lese etiketten akkurat nå. Prøv igjen eller registrer manuelt.", response.status >= 500 ? 502 : 422);
   }
 
   const payload = await response.json() as Record<string, unknown>;
   if (payload.status === "incomplete") {
-    throw new WineIdentificationError("incomplete", "Bildeanalysen ble ikke ferdig. Prøv igjen.", 502);
+    throw new WineIdentificationError("incomplete", "Vi ble ikke ferdige med å lese etiketten. Prøv igjen.", 502);
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(textFromResponse(payload));
   } catch (error) {
     if (error instanceof WineIdentificationError) throw error;
-    throw new WineIdentificationError("invalid_response", "Bildeanalysen ga et ugyldig strukturert svar.", 502);
+    throw new WineIdentificationError("invalid_response", "Vi klarte ikke å lese etiketten denne gangen. Prøv igjen eller registrer manuelt.", 502);
   }
   try {
     return await normalizeWineIdentification(addWebSources(parsed, payload));
   } catch {
-    throw new WineIdentificationError("invalid_response", "Bildeanalysen ga et ugyldig strukturert svar.", 502);
+    throw new WineIdentificationError("invalid_response", "Vi klarte ikke å lese etiketten denne gangen. Prøv igjen eller registrer manuelt.", 502);
   }
 }
 
 export async function requestWineIdentification(input: IdentifyWineInput): Promise<IdentifyWineResult> {
   if (!input.apiKey.trim()) {
-    throw new WineIdentificationError("missing_key", "Bildegjenkjenning er ikke konfigurert lokalt. Du kan fortsatt registrere vinen manuelt.", 503);
+    throw new WineIdentificationError("missing_key", "Bildegjenkjenning er ikke tilgjengelig akkurat nå. Du kan registrere vinen manuelt.", 503);
   }
   if (input.images.length < 2 || input.images.length > 4) {
     throw new WineIdentificationError("invalid_response", "Legg til front- og baketikett før analyse.", 400);
@@ -250,7 +250,7 @@ export async function requestWineIdentification(input: IdentifyWineInput): Promi
     return {
       identification: {
         ...primary,
-        warnings: [...primary.warnings, "Reserveanalysen kunne ikke fullføres; visningen bygger på den første, usikre vurderingen."],
+        warnings: [...primary.warnings, "Vi er litt usikre. Sjekk opplysningene nøye."],
       },
       model,
       fallbackModel: null,
@@ -263,5 +263,5 @@ export function publicIdentificationError(error: unknown): { error: string; code
   if (error instanceof WineIdentificationError) {
     return { error: error.message, code: error.code, status: error.status, retryAfter: error.retryAfter };
   }
-  return { error: "Bildeanalysen kunne ikke fullføres. Du kan fortsatt registrere vinen manuelt.", code: "unknown", status: 500 };
+  return { error: "Vi klarte ikke å finne vinen fra bildene. Du kan registrere den manuelt.", code: "unknown", status: 500 };
 }
