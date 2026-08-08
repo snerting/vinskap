@@ -40,6 +40,13 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Image from "next/image";
 import { compareDrinkPriority, getDrinkStatus, type DrinkStatus } from "@/lib/wine-logic";
+import {
+  FOOD_PAIRING_OPTIONS,
+  SERVING_STYLE_COPY,
+  matchesFoodFilters,
+  type FoodPairing,
+  type ServingStyle,
+} from "@/lib/wine-profile";
 import PurchaseFields, {
   defaultPurchaseDetails,
   purchaseDetailsError,
@@ -79,6 +86,12 @@ type Wine = {
   drinkConfidence: string;
   drinkExplanation: string | null;
   drinkWindowManual: boolean;
+  foodPairings: FoodPairing[];
+  servingStyle: ServingStyle;
+  servingAdvice: string | null;
+  aromas: string[];
+  flavors: string[];
+  tastingNote: string | null;
   availableCount: number;
   consumedCount: number;
   totalCount: number;
@@ -136,6 +149,10 @@ const wineTypeCopy: Record<string, string> = {
   fortified: "Sterkvin",
   other: "Annen vin",
 };
+
+function foodPairingLabel(pairing: FoodPairing): string {
+  return FOOD_PAIRING_OPTIONS.find((option) => option.value === pairing)?.label ?? pairing;
+}
 
 const norwegianCollator = new Intl.Collator("nb-NO", { sensitivity: "base", numeric: true });
 
@@ -777,26 +794,36 @@ function InventoryScreen({ data, inventoryTab, setInventoryTab, onOpen, onDrink,
   const [region, setRegion] = useState("all");
   const [grape, setGrape] = useState("all");
   const [tag, setTag] = useState("all");
+  const [foodPairings, setFoodPairings] = useState<FoodPairing[]>([]);
+  const [withoutFood, setWithoutFood] = useState(false);
   const [sort, setSort] = useState<WineSort>("priority");
   const availableWines = useMemo(() => data.wines.filter((wine) => wine.availableCount > 0), [data.wines]);
   const countries = useMemo(() => [...new Set(availableWines.map((wine) => wine.country).filter((value): value is string => Boolean(value)))].sort(norwegianCollator.compare), [availableWines]);
   const regions = useMemo(() => [...new Set(availableWines.filter((wine) => country === "all" || wine.country === country).map((wine) => wine.region).filter((value): value is string => Boolean(value)))].sort(norwegianCollator.compare), [availableWines, country]);
   const grapes = useMemo(() => [...new Set(availableWines.flatMap((wine) => wine.grapes).filter(Boolean))].sort(norwegianCollator.compare), [availableWines]);
+  const availableFoodOptions = useMemo(
+    () => FOOD_PAIRING_OPTIONS.filter((option) => availableWines.some((wine) => wine.foodPairings.includes(option.value))),
+    [availableWines],
+  );
   const filtered = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase("nb-NO");
     return availableWines
-      .filter((wine) => !normalized || `${wine.name} ${wine.producer ?? ""} ${wine.country ?? ""} ${wine.region ?? ""} ${wine.grapes.join(" ")}`.toLocaleLowerCase("nb-NO").includes(normalized))
+      .filter((wine) => !normalized || `${wine.name} ${wine.producer ?? ""} ${wine.country ?? ""} ${wine.region ?? ""} ${wine.grapes.join(" ")} ${wine.aromas.join(" ")} ${wine.flavors.join(" ")} ${wine.tastingNote ?? ""} ${wine.foodPairings.map(foodPairingLabel).join(" ")}`.toLocaleLowerCase("nb-NO").includes(normalized))
       .filter((wine) => type === "all" || wine.wineType === type)
       .filter((wine) => country === "all" || wine.country === country)
       .filter((wine) => region === "all" || wine.region === region)
       .filter((wine) => grape === "all" || wine.grapes.includes(grape))
       .filter((wine) => tag === "all" || wine.tagIds.includes(tag))
       .filter((wine) => status === "all" || getDrinkStatus(wine.drinkStart, wine.drinkEnd) === status)
+      .filter((wine) => matchesFoodFilters(wine.foodPairings, wine.servingStyle, foodPairings, withoutFood))
       .sort((left, right) => compareWines(left, right, sort));
-  }, [availableWines, country, grape, query, region, sort, status, tag, type]);
+  }, [availableWines, country, foodPairings, grape, query, region, sort, status, tag, type, withoutFood]);
   const consumed = data.consumed.filter((item) => !query || `${item.name} ${item.producer ?? ""}`.toLowerCase().includes(query.toLowerCase()));
-  const hasActiveFilters = Boolean(query) || status !== "all" || type !== "all" || country !== "all" || region !== "all" || grape !== "all" || tag !== "all";
-  const resetFilters = () => { setQuery(""); setStatus("all"); setType("all"); setCountry("all"); setRegion("all"); setGrape("all"); setTag("all"); };
+  const hasActiveFilters = Boolean(query) || status !== "all" || type !== "all" || country !== "all" || region !== "all" || grape !== "all" || tag !== "all" || foodPairings.length > 0 || withoutFood;
+  const resetFilters = () => { setQuery(""); setStatus("all"); setType("all"); setCountry("all"); setRegion("all"); setGrape("all"); setTag("all"); setFoodPairings([]); setWithoutFood(false); };
+  const toggleFoodPairing = (pairing: FoodPairing) => setFoodPairings((current) => current.includes(pairing)
+    ? current.filter((item) => item !== pairing)
+    : [...current, pairing]);
 
   return (
     <div className="page inventory-page">
@@ -818,6 +845,14 @@ function InventoryScreen({ data, inventoryTab, setInventoryTab, onOpen, onDrink,
             <label>Merkelapp<select value={tag} onChange={(event) => setTag(event.target.value)}><option value="all">Alle merkelapper</option>{data.tags.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><ChevronDown /></label>
             <label>Sorter<select value={sort} onChange={(event) => setSort(event.target.value as WineSort)}><option value="priority">Anbefalt rekkefølge</option><option value="drinkEnd">Siste drikkeår</option><option value="name">Navn A–Å</option><option value="producer">Produsent A–Å</option><option value="country">Land A–Å</option><option value="region">Region A–Å</option><option value="grape">Drue A–Å</option><option value="type">Vintype A–Å</option><option value="vintageDesc">Årgang – nyeste først</option><option value="vintageAsc">Årgang – eldste først</option><option value="countDesc">Flest flasker</option><option value="recent">Nylig registrert</option></select><ChevronDown /></label>
           </div>
+          {(availableFoodOptions.length > 0 || availableWines.some((wine) => wine.servingStyle === "without_food" || wine.servingStyle === "with_or_without_food")) && <fieldset className="food-filter">
+            <legend><Utensils aria-hidden="true" /> Mat og servering</legend>
+            <p>Velg gjerne flere. Vinen må passe til alle valgte kategorier.</p>
+            <div>
+              {availableFoodOptions.map((option) => <button type="button" key={option.value} className={foodPairings.includes(option.value) ? "selected" : ""} aria-pressed={foodPairings.includes(option.value)} onClick={() => toggleFoodPairing(option.value)}>{foodPairings.includes(option.value) && <Check aria-hidden="true" />}{option.label}</button>)}
+              <button type="button" className={`without-food-filter ${withoutFood ? "selected" : ""}`} aria-pressed={withoutFood} onClick={() => setWithoutFood((current) => !current)}>{withoutFood && <Check aria-hidden="true" />} Fin uten mat</button>
+            </div>
+          </fieldset>}
           <div className="result-summary"><p className="result-count">{filtered.length} {filtered.length === 1 ? "vin" : "viner"}</p>{hasActiveFilters && <button className="text-button" type="button" onClick={resetFilters}><RotateCcw /> Nullstill filtre</button>}</div>
           {filtered.length ? <div className="wine-list">{filtered.map((wine) => <WineCard key={wine.vintageId} wine={wine} onOpen={() => onOpen(wine)} onDrink={() => onDrink(wine)} />)}</div> : <EmptyState icon={<PackageOpen />} title="Ingen viner passer filtrene" text="Juster søket eller nullstill filtrene." action={<button className="secondary-button" onClick={resetFilters}>Nullstill filtre</button>} />}
         </>
@@ -1074,11 +1109,23 @@ function WineDetail({ wine, tags, action, refresh, onClose, onDrink }: { wine: W
   const removedCount = Math.max(0, wine.totalCount - wine.availableCount - wine.consumedCount);
   const publicBarcode = /^\d{8}$|^\d{12,14}$/.test(wine.barcode) ? wine.barcode : null;
   const publicSourceUrl = wine.sourceUrl && /^https?:\/\//i.test(wine.sourceUrl) ? wine.sourceUrl : null;
+  const hasWineProfile = wine.foodPairings.length > 0 || wine.servingStyle !== "unknown" || wine.aromas.length > 0 || wine.flavors.length > 0 || Boolean(wine.tastingNote);
+  const servingStyle = SERVING_STYLE_COPY[wine.servingStyle];
   return (
     <Modal title={`${wine.name} ${wine.vintage}`} onClose={onClose} className="wine-detail-modal">
       <div className="detail-hero"><WineArtwork wine={wine} size="large" /><div><StatusPill wine={wine} /><span className="eyebrow">{wineTypeCopy[wine.wineType]} · {wine.vintage}</span><h3>{wine.name}</h3><p>{wine.producer || "Produsent ikke oppgitt"}</p><div className="detail-count"><b>{wine.availableCount}</b><span>flasker på lager</span></div></div></div>
       {editing ? <form className="edit-form" onSubmit={save}><div className="form-grid"><label>Navn<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required /></label><label>Produsent<input value={form.producer} onChange={(event) => setForm({ ...form, producer: event.target.value })} /></label><label>Vintype<select value={form.wineType} onChange={(event) => setForm({ ...form, wineType: event.target.value })}>{Object.entries(wineTypeCopy).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Land<input value={form.country} onChange={(event) => setForm({ ...form, country: event.target.value })} /></label><label>Region<input value={form.region} onChange={(event) => setForm({ ...form, region: event.target.value })} /></label><label>Druer<input value={form.grapes} onChange={(event) => setForm({ ...form, grapes: event.target.value })} /></label><label>Drikk fra<input type="month" value={form.drinkStart} onChange={(event) => setForm({ ...form, drinkStart: event.target.value })} /></label><label>Drikk til<input type="month" value={form.drinkEnd} onChange={(event) => setForm({ ...form, drinkEnd: event.target.value })} /></label></div><div className="button-row"><button type="button" className="secondary-button" onClick={() => setEditing(false)}>Avbryt</button><button className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Check />} Lagre endringer</button></div></form> : <>
         <div className="detail-facts"><div><CalendarRange /><span><small>Anbefalt periode</small><b>{drinkWindow(wine)}</b></span></div><div><MapPin /><span><small>Opprinnelse</small><b>{[wine.region, wine.country].filter(Boolean).join(", ") || "Ikke oppgitt"}</b></span></div><div><Grape /><span><small>Druer</small><b>{wine.grapes.join(", ") || "Ikke oppgitt"}</b></span></div></div>
+        {hasWineProfile && <section className="detail-section wine-profile-section" aria-labelledby="wine-profile-heading">
+          <div className="section-heading"><div><span className="eyebrow">Smaksprofil og servering</span><h3 id="wine-profile-heading">Hva vinen passer til</h3></div></div>
+          <div className={`serving-style serving-style--${wine.servingStyle}`}><Utensils aria-hidden="true" /><span><b>{servingStyle.label}</b><small>{wine.servingAdvice || servingStyle.description}</small></span></div>
+          {wine.foodPairings.length > 0 && <div className="profile-block"><b>Passer godt til</b><div className="profile-tags">{wine.foodPairings.map((pairing) => <span key={pairing}>{foodPairingLabel(pairing)}</span>)}</div></div>}
+          {(wine.aromas.length > 0 || wine.flavors.length > 0) && <div className="sensory-grid">
+            {wine.aromas.length > 0 && <div><span><Sparkles aria-hidden="true" /><b>Lukt</b></span><p>{wine.aromas.join(" · ")}</p></div>}
+            {wine.flavors.length > 0 && <div><span><WineIcon aria-hidden="true" /><b>Smak</b></span><p>{wine.flavors.join(" · ")}</p></div>}
+          </div>}
+          {wine.tastingNote && <div className="tasting-note"><b>Analyse av vinen</b><p>{wine.tastingNote}</p></div>}
+        </section>}
         <div className="detail-more">
           <button className="detail-more-toggle" type="button" aria-expanded={showMoreInfo} aria-controls="wine-more-info" onClick={() => setShowMoreInfo((current) => !current)}><span><Info aria-hidden="true" /><span><b>Mer info</b><small>Kjøp, pris og registrerte opplysninger</small></span></span><ChevronDown className={showMoreInfo ? "open" : ""} aria-hidden="true" /></button>
           {showMoreInfo && <section className="detail-more-panel" id="wine-more-info" aria-label="Mer informasjon om vinen">

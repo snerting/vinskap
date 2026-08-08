@@ -32,11 +32,12 @@ type ExistingRun = {
   model: string | null;
   fallbackModel: string | null;
   usedFallback: number;
-  expiresAt: string;
   createdAt: string;
 };
 
 const LABEL_SESSION_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+// The legacy column is still required by existing databases, but completed analyses never expire.
+const PERMANENT_RESULT_EXPIRY = "9999-12-31T23:59:59.999Z";
 
 function labelSessionKey(value: string): string | null {
   return LABEL_SESSION_PATTERN.test(value) ? `label-session:${value.toLowerCase()}` : null;
@@ -134,13 +135,13 @@ export async function POST(request: Request) {
     const imageSetMaterial = rows.map((image) => `${image.labelType}:${image.sha256}`).sort().join("|");
     const imageSetHash = await sha256Hex(new TextEncoder().encode(imageSetMaterial));
     let existing = await database.prepare(`SELECT id, status, response_json AS responseJson, model,
-      fallback_model AS fallbackModel, used_fallback AS usedFallback, expires_at AS expiresAt, created_at AS createdAt
+      fallback_model AS fallbackModel, used_fallback AS usedFallback, created_at AS createdAt
       FROM identification_runs WHERE cellar_id = ? AND barcode = ? AND image_set_hash = ?
       AND prompt_version = ? AND schema_version = ? LIMIT 1`)
       .bind(cellarId, imageLinkKey, imageSetHash, WINE_IDENTIFICATION_PROMPT_VERSION, WINE_IDENTIFICATION_SCHEMA_VERSION)
       .first<ExistingRun>();
 
-    if (existing?.status === "completed" && existing.responseJson && new Date(existing.expiresAt) > new Date()) {
+    if (existing?.status === "completed" && existing.responseJson) {
       const identification = await normalizeWineIdentification(JSON.parse(existing.responseJson));
       return Response.json({
         runId: existing.id,
@@ -154,14 +155,13 @@ export async function POST(request: Request) {
       return Response.json({ error: "De samme bildene analyseres allerede. Vent litt og prøv igjen.", code: "analysis_in_progress" }, { status: 409 });
     }
 
-    const expiresAt = new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString();
     if (existing) {
       runId = existing.id;
       await database.batch([
         database.prepare(`UPDATE identification_runs SET status = 'pending', requested_by = ?, model = NULL,
           fallback_model = NULL, used_fallback = 0, response_json = NULL, error_code = NULL,
           expires_at = ?, created_at = CURRENT_TIMESTAMP, completed_at = NULL WHERE id = ? AND cellar_id = ?`)
-          .bind(user.userId, expiresAt, runId, cellarId),
+          .bind(user.userId, PERMANENT_RESULT_EXPIRY, runId, cellarId),
         database.prepare("DELETE FROM identification_candidates WHERE run_id = ?").bind(runId),
         database.prepare("DELETE FROM identification_sources WHERE run_id = ?").bind(runId),
       ]);
@@ -171,11 +171,11 @@ export async function POST(request: Request) {
         await database.prepare(`INSERT INTO identification_runs
           (id, cellar_id, requested_by, barcode, image_set_hash, status, prompt_version, schema_version, expires_at)
           VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`) 
-          .bind(runId, cellarId, user.userId, imageLinkKey, imageSetHash, WINE_IDENTIFICATION_PROMPT_VERSION, WINE_IDENTIFICATION_SCHEMA_VERSION, expiresAt)
+          .bind(runId, cellarId, user.userId, imageLinkKey, imageSetHash, WINE_IDENTIFICATION_PROMPT_VERSION, WINE_IDENTIFICATION_SCHEMA_VERSION, PERMANENT_RESULT_EXPIRY)
           .run();
       } catch {
         existing = await database.prepare(`SELECT id, status, response_json AS responseJson, model,
-          fallback_model AS fallbackModel, used_fallback AS usedFallback, expires_at AS expiresAt, created_at AS createdAt
+          fallback_model AS fallbackModel, used_fallback AS usedFallback, created_at AS createdAt
           FROM identification_runs WHERE cellar_id = ? AND barcode = ? AND image_set_hash = ?
           AND prompt_version = ? AND schema_version = ? LIMIT 1`)
           .bind(cellarId, imageLinkKey, imageSetHash, WINE_IDENTIFICATION_PROMPT_VERSION, WINE_IDENTIFICATION_SCHEMA_VERSION)

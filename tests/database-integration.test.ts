@@ -30,6 +30,21 @@ test("same barcode supports multiple vintages without cross-cellar leakage", asy
   db.close();
 });
 
+test("wine vintages persist searchable food pairings and sensory profiles", async () => {
+  const db = await database();
+  db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A')");
+  db.run("INSERT INTO cellars (id,name,created_by) VALUES ('c1','A sitt','u1')");
+  db.run("INSERT INTO wine_products (id,cellar_id,barcode,name) VALUES ('p1','c1','7090057530011','Vin A')");
+  db.run(`INSERT INTO wine_vintages
+    (id,product_id,vintage_label,food_pairings_json,serving_style,serving_advice,aromas_json,flavors_json,tasting_note)
+    VALUES ('v1','p1','2022','["red_meat","cheese"]','with_food','Best til mat','["kirsebær"]','["mørke bær"]','Fyldig og krydret')`);
+
+  const row = db.exec(`SELECT food_pairings_json, serving_style, serving_advice, aromas_json, flavors_json, tasting_note
+    FROM wine_vintages WHERE id = 'v1'`)[0].values[0];
+  assert.deepEqual(row, ['["red_meat","cheese"]', "with_food", "Best til mat", '["kirsebær"]', '["mørke bær"]', "Fyldig og krydret"]);
+  db.close();
+});
+
 test("a user can own one cellar and be a member of another", async () => {
   const db = await database();
   db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A'),('u2','b@example.no','B')");

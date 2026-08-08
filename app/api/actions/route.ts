@@ -1,4 +1,5 @@
 import { estimateDrinkWindow, normalizeBarcode, normalizeVintage, parseStringList } from "@/lib/wine-logic";
+import { normalizeFoodPairings, normalizeServingStyle } from "@/lib/wine-profile";
 import { ensureAppUser, getAppUser, jsonError, requireMember } from "@/lib/server-auth";
 import { isValidPurchaseDate, parsePurchasePriceOre, todayInTimeZone } from "@/lib/purchase";
 
@@ -175,6 +176,13 @@ export async function POST(request: Request) {
       }
       if (!product) fail("Vinen kunne ikke lagres.", 500);
 
+      const foodPairings = normalizeFoodPairings(identificationCandidate?.foodPairings);
+      const servingStyle = normalizeServingStyle(identificationCandidate?.servingStyle);
+      const servingAdvice = identificationCandidate ? text(identificationCandidate.servingAdvice, 500) || null : null;
+      const aromas = parseStringList(identificationCandidate?.aromas);
+      const flavors = parseStringList(identificationCandidate?.flavors);
+      const tastingNote = identificationCandidate ? text(identificationCandidate.tastingNote, 1200) || null : null;
+
       let wineVintage = await database
         .prepare("SELECT id, drink_window_manual AS drinkWindowManual FROM wine_vintages WHERE product_id = ? AND vintage_label = ? LIMIT 1")
         .bind(product.id, vintage)
@@ -202,8 +210,9 @@ export async function POST(request: Request) {
           : "";
         const vintageId = crypto.randomUUID();
         await database.prepare(`INSERT OR IGNORE INTO wine_vintages
-          (id, product_id, vintage_label, drink_start, drink_end, drink_source, drink_confidence, drink_explanation, drink_window_manual)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          (id, product_id, vintage_label, drink_start, drink_end, drink_source, drink_confidence, drink_explanation,
+            drink_window_manual, food_pairings_json, serving_style, serving_advice, aromas_json, flavors_json, tasting_note)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
           .bind(
             vintageId,
             product.id,
@@ -216,6 +225,12 @@ export async function POST(request: Request) {
               ? candidateReasons || "Kildebelagt intervall fra den bekreftede etikettanalysen."
               : isManual ? "Perioden er satt av et medlem i vinskapet." : estimate.explanation,
             isManual && !usesCandidateWindow ? 1 : 0,
+            JSON.stringify(foodPairings),
+            servingStyle,
+            servingAdvice,
+            JSON.stringify(aromas),
+            JSON.stringify(flavors),
+            tastingNote,
           )
           .run();
         wineVintage = await database
@@ -224,6 +239,20 @@ export async function POST(request: Request) {
           .first<{ id: string; drinkWindowManual: number }>();
       }
       if (!wineVintage) fail("Årgangen kunne ikke lagres.", 500);
+      if (identificationCandidate) {
+        await database.prepare(`UPDATE wine_vintages SET food_pairings_json = ?, serving_style = ?, serving_advice = ?,
+          aromas_json = ?, flavors_json = ?, tasting_note = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
+          .bind(
+            JSON.stringify(foodPairings),
+            servingStyle,
+            servingAdvice,
+            JSON.stringify(aromas),
+            JSON.stringify(flavors),
+            tastingNote,
+            wineVintage.id,
+          )
+          .run();
+      }
 
       const bottleStatements: D1PreparedStatement[] = [];
       for (let index = 0; index < count; index += 1) {
@@ -247,7 +276,11 @@ export async function POST(request: Request) {
             user.userId,
             product.id,
             wineVintage.id,
-            JSON.stringify({ name, producer, wineType, country, region, grapes, vintage, drinkStart: month(body.drinkStart), drinkEnd: month(body.drinkEnd) }),
+            JSON.stringify({
+              name, producer, wineType, country, region, grapes, vintage,
+              drinkStart: month(body.drinkStart), drinkEnd: month(body.drinkEnd),
+              foodPairings, servingStyle, servingAdvice, aromas, flavors, tastingNote,
+            }),
             body.candidateEdited ? 1 : 0,
           )
           .run();

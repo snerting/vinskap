@@ -29,6 +29,12 @@ function candidate(overrides: Record<string, unknown> = {}) {
     drinkFromYear: 2024,
     drinkToYear: 2030,
     peakPeriod: { fromYear: 2026, toYear: 2029 },
+    foodPairings: ["poultry", "vegetables", "cheese"],
+    servingStyle: "with_or_without_food",
+    servingAdvice: "Fungerer både alene og til fugl eller soppretter.",
+    aromas: ["kirsebær", "fiol"],
+    flavors: ["røde bær", "mildt krydder"],
+    tastingNote: "Elegant og frisk med fine tanniner.",
     confidence: "high",
     confidenceReasons: ["Produsent og cuvée er tydelig lesbare."],
     fieldClaims: [{ field: "producer", value: "Domaine Test", origin: "label", sourceIds: [] }],
@@ -79,6 +85,8 @@ test("accepts a valid identified response without fallback", async () => {
   assert.equal(calls, 1);
   assert.equal(result.usedFallback, false);
   assert.equal(result.identification.candidates[0].candidateId.startsWith("wine_"), true);
+  assert.deepEqual(result.identification.candidates[0].foodPairings, ["poultry", "vegetables", "cheese"]);
+  assert.equal(result.identification.candidates[0].servingStyle, "with_or_without_food");
 });
 
 test("identifies from one front label without presenting an internal session as a barcode", async () => {

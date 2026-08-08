@@ -60,6 +60,12 @@ const SCHEMA_STATEMENTS = [
     drink_confidence TEXT NOT NULL DEFAULT 'low',
     drink_explanation TEXT,
     drink_window_manual INTEGER NOT NULL DEFAULT 0,
+    food_pairings_json TEXT NOT NULL DEFAULT '[]',
+    serving_style TEXT NOT NULL DEFAULT 'unknown',
+    serving_advice TEXT,
+    aromas_json TEXT NOT NULL DEFAULT '[]',
+    flavors_json TEXT NOT NULL DEFAULT '[]',
+    tasting_note TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
@@ -208,6 +214,24 @@ const SCHEMA_STATEMENTS = [
 
 let schemaPromise: Promise<void> | null = null;
 
+const VINTAGE_PROFILE_COLUMNS = [
+  ["food_pairings_json", "ALTER TABLE wine_vintages ADD COLUMN food_pairings_json TEXT NOT NULL DEFAULT '[]'"],
+  ["serving_style", "ALTER TABLE wine_vintages ADD COLUMN serving_style TEXT NOT NULL DEFAULT 'unknown'"],
+  ["serving_advice", "ALTER TABLE wine_vintages ADD COLUMN serving_advice TEXT"],
+  ["aromas_json", "ALTER TABLE wine_vintages ADD COLUMN aromas_json TEXT NOT NULL DEFAULT '[]'"],
+  ["flavors_json", "ALTER TABLE wine_vintages ADD COLUMN flavors_json TEXT NOT NULL DEFAULT '[]'"],
+  ["tasting_note", "ALTER TABLE wine_vintages ADD COLUMN tasting_note TEXT"],
+] as const;
+
+async function ensureVintageProfileColumns(database: D1Database): Promise<void> {
+  const result = await database.prepare("PRAGMA table_info(wine_vintages)").all<{ name: string }>();
+  const existing = new Set((result.results ?? []).map((column) => column.name));
+  const missing = VINTAGE_PROFILE_COLUMNS.filter(([name]) => !existing.has(name));
+  if (missing.length) {
+    await database.batch(missing.map(([, statement]) => database.prepare(statement)));
+  }
+}
+
 export function getD1(): D1Database {
   if (!env.DB) throw new Error("Databasebindingen DB er ikke tilgjengelig.");
   return env.DB;
@@ -222,6 +246,7 @@ export async function ensureSchema(): Promise<D1Database> {
   const database = getD1();
   schemaPromise ??= (async () => {
     await database.batch(SCHEMA_STATEMENTS.map((statement) => database.prepare(statement)));
+    await ensureVintageProfileColumns(database);
     await database.prepare("PRAGMA optimize").run();
   })().catch((error) => {
     schemaPromise = null;
@@ -233,6 +258,15 @@ export async function ensureSchema(): Promise<D1Database> {
 
 export async function seedDemoCellar(database: D1Database, userId: string): Promise<void> {
   const cellarId = "demo-cellar";
+  const vintageProfiles = [
+    ["demo-vintage-1", '["poultry","game","vegetables","cheese"]', "with_or_without_food", "Elegant og frisk nok alene, men særlig god til fugl, sopp og milde viltretter.", '["kirsebær","bringebær","fiol","skogbunn"]', '["røde bær","mildt krydder","jordlige toner"]', "Lett til middels fyldig med frisk syre, fine tanniner og en nyansert, rødfruktig avslutning."],
+    ["demo-vintage-2", '["fish","shellfish","vegetables","spicy_food"]', "with_or_without_food", "Frisk og aromatisk både alene og til sjømat, grønnsaker eller lett krydret mat.", '["lime","grønt eple","hvit fersken","blomster"]', '["sitrus","steinfrukt","mineralitet"]', "Slank og livlig med tydelig syre, moden frukt og en ren, mineralsk avslutning."],
+    ["demo-vintage-3", '["fish","shellfish","cheese"]', "without_food", "Et godt aperitiffvalg som også passer til lette sjømatretter og milde oster.", '["grønt eple","sitrus","hvite blomster","brioche"]', '["eple","sitron","lett brødpreg"]', "Frisk musserende vin med fine bobler, sprø frukt og et forsiktig kremet preg."],
+    ["demo-vintage-4", '["red_meat","pork","game","cheese"]', "with_food", "Struktur og utviklede toner kommer best til sin rett med smakfulle kjøttretter eller fast ost.", '["mørke kirsebær","plomme","vanilje","tobakk"]', '["modne mørke bær","krydder","eik","lær"]', "Fyldig og avrundet med moden frukt, integrerte tanniner og en lang, krydret avslutning."],
+  ] as const;
+  const profileStatements = () => vintageProfiles.map((profile) => database.prepare(`UPDATE wine_vintages
+    SET food_pairings_json = ?, serving_style = ?, serving_advice = ?, aromas_json = ?, flavors_json = ?, tasting_note = ?
+    WHERE id = ?`).bind(profile[1], profile[2], profile[3], profile[4], profile[5], profile[6], profile[0]));
   const exists = await database
     .prepare("SELECT 1 AS found FROM memberships WHERE user_id = ? LIMIT 1")
     .bind(userId)
@@ -243,6 +277,7 @@ export async function seedDemoCellar(database: D1Database, userId: string): Prom
       database.prepare("UPDATE wine_products SET barcode = '7090057530028' WHERE id = 'demo-product-2'"),
       database.prepare("UPDATE wine_products SET barcode = '7090057530035' WHERE id = 'demo-product-3'"),
       database.prepare("UPDATE wine_products SET barcode = '7090057530042' WHERE id = 'demo-product-4'"),
+      ...profileStatements(),
     ]);
     return;
   }
@@ -279,6 +314,7 @@ export async function seedDemoCellar(database: D1Database, userId: string): Prom
         VALUES (?, ?, ?, ?, ?, 'estimate', ?, ?)`).bind(...vintage),
     );
   }
+  statements.push(...profileStatements());
 
   const bottleCounts = [3, 2, 1, 1];
   bottleCounts.forEach((count, vintageIndex) => {

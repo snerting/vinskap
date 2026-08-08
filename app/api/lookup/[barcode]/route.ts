@@ -44,7 +44,7 @@ export async function GET(request: Request, context: { params: Promise<{ barcode
     const identificationCache = await database.prepare(`SELECT id, response_json AS responseJson,
       model, used_fallback AS usedFallback FROM identification_runs
       WHERE cellar_id = ? AND barcode = ? AND status = 'completed'
-        AND prompt_version = ? AND schema_version = ? AND expires_at > CURRENT_TIMESTAMP
+        AND prompt_version = ? AND schema_version = ?
       ORDER BY completed_at DESC LIMIT 1`)
       .bind(cellarId, barcode, WINE_IDENTIFICATION_PROMPT_VERSION, WINE_IDENTIFICATION_SCHEMA_VERSION)
       .first<{ id: string; responseJson: string; model: string | null; usedFallback: number }>();

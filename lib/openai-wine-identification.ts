@@ -60,6 +60,9 @@ Regler:
 - Kopierte nettsider er ikke uavhengig bekreftelse. Behold og forklar motstridende kilder.
 - Alle eksterne felt må peke til sourceIds. Kilder skal ha klikkbar URL, tittel, utgiver, hentetidspunkt, type og støttede felt.
 - Lagringstid er et kildebelagt intervall. Ikke presenter ett år som ubetinget fasit.
+- Finn typiske matkombinasjoner og klassifiser dem bare med de tillatte verdiene i foodPairings. Ta bare med kategorier som passer godt, ikke alle som kan fungere.
+- servingStyle skal uttrykke om vinen er fin uten mat, fungerer både med og uten mat, bør drikkes med mat, eller er ukjent. servingAdvice skal kort forklare hvorfor og eventuelt hvilken matstil som balanserer vinen.
+- aromas, flavors og tastingNote skal være en kildebelagt eller tydelig typisk smaksprofil for den eksakte vinen og årgangen. Du har ikke smakt vinen selv: ikke dikt opp sanseinntrykk, og bruk tom array eller null når grunnlaget er for svakt.
 - confidence er high, medium eller low, aldri en prosent. Vurder lesbar etikett, eksakt produsent/cuvée/årgang, samsvar på volum og alkohol, kildenes kvalitet og uavhengighet, konflikter og tidligere bekreftelser.
 - Bruk insufficient_image når bildene ikke er lesbare nok, not_found når de er lesbare men ikke kan identifiseres, og ambiguous når flere reelle kandidater står igjen.
 - candidates skal alltid være en array, også ved null eller én kandidat. Kandidat-id skal være deterministisk fra produsent, cuvée, årgang og volum; serveren stabiliserer den på nytt.

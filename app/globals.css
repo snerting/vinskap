@@ -215,6 +215,17 @@ select { appearance: none; padding-right: 36px; }
 .filter-row label { position: relative; flex: 0 0 auto; font-size: 0; }
 .filter-row select { width: auto; min-width: 128px; min-height: 44px; padding: 8px 35px 8px 12px; border-radius: 12px; font-size: .78rem; font-weight: 700; }
 .filter-row label > svg { position: absolute; right: 10px; bottom: 12px; width: 15px; height: 15px; pointer-events: none; }
+.food-filter { min-width: 0; margin: 4px 0 8px; padding: 13px; border: 1px solid var(--line); border-radius: 15px; background: var(--surface); }
+.food-filter legend { display: flex; align-items: center; gap: 7px; padding: 0 4px; color: var(--ink); font-size: .8rem; font-weight: 850; }
+.food-filter legend svg { width: 17px; color: var(--wine); }
+.food-filter > p { margin: 0 0 10px; color: var(--muted); font-size: .74rem; line-height: 1.4; }
+.food-filter > div { display: flex; overflow-x: auto; gap: 7px; padding-bottom: 1px; scrollbar-width: none; }
+.food-filter > div::-webkit-scrollbar { display: none; }
+.food-filter button { display: inline-flex; min-height: 38px; flex: 0 0 auto; align-items: center; gap: 5px; padding: 6px 11px; border: 1px solid var(--line); border-radius: 20px; background: var(--paper); color: var(--ink); font-size: .74rem; font-weight: 750; }
+.food-filter button svg { width: 14px; height: 14px; }
+.food-filter button.selected { border-color: #b68497; background: var(--wine-soft); color: var(--wine); }
+.food-filter .without-food-filter { border-style: dashed; }
+.food-filter .without-food-filter.selected { border-style: solid; }
 .result-summary { display: flex; min-height: 42px; align-items: center; justify-content: space-between; gap: 12px; }
 .result-count { margin: 8px 0 12px; font-size: .78rem; font-weight: 700; }
 .result-summary .text-button { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; font-size: .76rem; }
@@ -348,6 +359,24 @@ select { appearance: none; padding-right: 36px; }
 .detail-facts svg { width: 20px; color: var(--wine); }
 .detail-facts span { display: grid; gap: 3px; }
 .detail-facts small { color: var(--muted); }
+.wine-profile-section { margin: 0 20px 14px; padding: 17px; border: 1px solid var(--line); border-radius: 18px; background: var(--paper); }
+.wine-profile-section .section-heading { margin-bottom: 13px; }
+.wine-profile-section .section-heading h3 { margin-top: 4px; font-family: Georgia, serif; font-size: 1.3rem; font-weight: 500; }
+.serving-style { display: flex; align-items: flex-start; gap: 11px; padding: 13px; border-radius: 14px; background: var(--surface); }
+.serving-style > svg { width: 20px; min-width: 20px; color: var(--wine); }
+.serving-style > span { display: grid; gap: 4px; }
+.serving-style small { color: var(--muted); line-height: 1.42; }
+.serving-style--without_food, .serving-style--with_or_without_food { background: var(--sage-soft); }
+.profile-block { display: grid; gap: 9px; margin-top: 15px; }
+.profile-block > b, .tasting-note > b { font-size: .78rem; }
+.profile-tags { display: flex; flex-wrap: wrap; gap: 7px; }
+.profile-tags span { padding: 6px 9px; border-radius: 999px; background: var(--wine-soft); color: var(--wine); font-size: .72rem; font-weight: 800; }
+.sensory-grid { display: grid; gap: 9px; margin-top: 14px; }
+.sensory-grid > div { padding: 12px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); }
+.sensory-grid > div > span { display: flex; align-items: center; gap: 7px; color: var(--wine); font-size: .8rem; }
+.sensory-grid svg { width: 17px; }
+.sensory-grid p, .tasting-note p { margin: 7px 0 0; color: var(--muted); font-size: .8rem; line-height: 1.5; }
+.tasting-note { margin-top: 10px; padding: 12px; border-radius: 13px; background: var(--surface); }
 .detail-more { margin: 0 20px 14px; }
 .detail-more-toggle { display: flex; width: 100%; min-height: 62px; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 13px; border: 1px solid var(--line); border-radius: 15px; background: var(--surface); color: var(--ink); text-align: left; }
 .detail-more-toggle > span { display: flex; min-width: 0; align-items: center; gap: 11px; }
@@ -548,6 +577,7 @@ select { appearance: none; padding-right: 36px; }
   .detail-facts { grid-template-columns: repeat(3, 1fr); }
   .detail-facts > div { grid-template-columns: 1fr; align-content: start; }
   .detail-facts svg { margin-bottom: 5px; }
+  .sensory-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .modal-backdrop { align-items: center; padding: 24px; }
   .modal-card { max-height: calc(100svh - 48px); border-radius: 26px; }
   .toast { right: 24px; bottom: 24px; left: auto; width: min(520px, calc(100vw - 48px)); }
@@ -648,6 +678,9 @@ select { appearance: none; padding-right: 36px; }
 :root[data-theme="dark"] .segmented button span { background: rgba(255,255,255,.06); }
 :root[data-theme="dark"] .segmented button.active { background: #342931; }
 :root[data-theme="dark"] .tag-picker button.selected { border-color: #87546a; }
+:root[data-theme="dark"] .food-filter button.selected { border-color: #87546a; }
+:root[data-theme="dark"] .serving-style--without_food,
+:root[data-theme="dark"] .serving-style--with_or_without_food { background: #253126; }
 :root[data-theme="dark"] .member-list > div,
 :root[data-theme="dark"] .cellar-list button,
 :root[data-theme="dark"] .tag-manager-row,
@@ -828,6 +861,7 @@ select { appearance: none; padding-right: 36px; }
   .label-actions > *, .candidate-actions > * { width: 100%; justify-content: center; }
   .candidate-card dl { grid-template-columns: 1fr; }
   .detail-more { margin-inline: 14px; }
+  .wine-profile-section { margin-inline: 14px; }
   .detail-more-panel { padding: 14px; }
   .bottle-info-card dl, .wine-record-list { grid-template-columns: 1fr; }
 }

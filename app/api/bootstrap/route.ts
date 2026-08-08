@@ -1,5 +1,6 @@
 import { seedDemoCellar } from "@/db/runtime";
 import { safeJsonList } from "@/lib/wine-logic";
+import { normalizeFoodPairings, normalizeServingStyle } from "@/lib/wine-profile";
 import { ensureAppUser, getAppUser, jsonError } from "@/lib/server-auth";
 
 export const dynamic = "force-dynamic";
@@ -77,6 +78,9 @@ export async function GET(request: Request) {
           v.vintage_label AS vintage, v.drink_start AS drinkStart, v.drink_end AS drinkEnd,
           v.drink_source AS drinkSource, v.drink_confidence AS drinkConfidence,
           v.drink_explanation AS drinkExplanation, v.drink_window_manual AS drinkWindowManual,
+          v.food_pairings_json AS foodPairingsJson, v.serving_style AS servingStyle,
+          v.serving_advice AS servingAdvice, v.aromas_json AS aromasJson,
+          v.flavors_json AS flavorsJson, v.tasting_note AS tastingNote,
           SUM(CASE WHEN b.status = 'available' THEN 1 ELSE 0 END) AS availableCount,
           SUM(CASE WHEN b.status = 'consumed' THEN 1 ELSE 0 END) AS consumedCount,
           COUNT(b.id) AS totalCount, MAX(b.added_at) AS latestAdded,
@@ -129,9 +133,16 @@ export async function GET(request: Request) {
       totalCount: Number(wine.totalCount ?? 0),
       drinkWindowManual: Boolean(wine.drinkWindowManual),
       grapes: safeJsonList(wine.grapesJson),
+      foodPairings: normalizeFoodPairings(safeJsonList(wine.foodPairingsJson)),
+      servingStyle: normalizeServingStyle(wine.servingStyle),
+      aromas: safeJsonList(wine.aromasJson),
+      flavors: safeJsonList(wine.flavorsJson),
       tagIds: typeof wine.tagIds === "string" && wine.tagIds ? wine.tagIds.split(",") : [],
       availableBottles: availableBottlesByVintage.get(String(wine.vintageId)) ?? [],
       grapesJson: undefined,
+      foodPairingsJson: undefined,
+      aromasJson: undefined,
+      flavorsJson: undefined,
     }));
     const consumed = list(consumedResult as D1Result<Record<string, unknown>>).map((item) => ({
       ...item,

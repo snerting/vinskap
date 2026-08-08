@@ -1,5 +1,14 @@
-export const WINE_IDENTIFICATION_SCHEMA_VERSION = "wine-identification.v1";
-export const WINE_IDENTIFICATION_PROMPT_VERSION = "wine-label.prompt.v1";
+import {
+  FOOD_PAIRING_VALUES,
+  SERVING_STYLE_VALUES,
+  normalizeFoodPairings,
+  normalizeServingStyle,
+  type FoodPairing,
+  type ServingStyle,
+} from "./wine-profile";
+
+export const WINE_IDENTIFICATION_SCHEMA_VERSION = "wine-identification.v2";
+export const WINE_IDENTIFICATION_PROMPT_VERSION = "wine-label.prompt.v2";
 
 export type IdentificationStatus = "identified" | "ambiguous" | "insufficient_image" | "not_found";
 export type IdentificationConfidence = "high" | "medium" | "low";
@@ -42,6 +51,12 @@ export type WineCandidate = {
   drinkFromYear: number | null;
   drinkToYear: number | null;
   peakPeriod: { fromYear: number | null; toYear: number | null } | null;
+  foodPairings: FoodPairing[];
+  servingStyle: ServingStyle;
+  servingAdvice: string | null;
+  aromas: string[];
+  flavors: string[];
+  tastingNote: string | null;
   confidence: IdentificationConfidence;
   confidenceReasons: string[];
   fieldClaims: IdentificationFieldClaim[];
@@ -112,6 +127,12 @@ export const WINE_IDENTIFICATION_JSON_SCHEMA = {
               },
             ],
           },
+          foodPairings: { type: "array", items: { type: "string", enum: FOOD_PAIRING_VALUES } },
+          servingStyle: { type: "string", enum: SERVING_STYLE_VALUES },
+          servingAdvice: nullableString,
+          aromas: { type: "array", items: { type: "string" } },
+          flavors: { type: "array", items: { type: "string" } },
+          tastingNote: nullableString,
           confidence: { type: "string", enum: ["high", "medium", "low"] },
           confidenceReasons: { type: "array", items: { type: "string" } },
           fieldClaims: {
@@ -134,6 +155,7 @@ export const WINE_IDENTIFICATION_JSON_SCHEMA = {
         required: [
           "candidateId", "producer", "name", "vintageYear", "country", "region", "appellation", "grapes",
           "wineType", "alcoholPercent", "bottleSizeMl", "drinkFromYear", "drinkToYear", "peakPeriod",
+          "foodPairings", "servingStyle", "servingAdvice", "aromas", "flavors", "tastingNote",
           "confidence", "confidenceReasons", "fieldClaims", "conflicts", "warnings",
         ],
       },
@@ -288,6 +310,12 @@ export async function normalizeWineIdentification(value: unknown): Promise<WineI
         fromYear: integerOrNull(peak.fromYear, 1900, 2200),
         toYear: integerOrNull(peak.toYear, 1900, 2200),
       } : null,
+      foodPairings: normalizeFoodPairings(candidate.foodPairings),
+      servingStyle: normalizeServingStyle(candidate.servingStyle),
+      servingAdvice: optionalText(candidate.servingAdvice, 500),
+      aromas: stringList(candidate.aromas, 16),
+      flavors: stringList(candidate.flavors, 16),
+      tastingNote: optionalText(candidate.tastingNote, 1200),
       confidence,
       confidenceReasons: stringList(candidate.confidenceReasons, 16),
       fieldClaims,
