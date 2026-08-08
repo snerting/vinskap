@@ -81,6 +81,55 @@ test("accepts a valid identified response without fallback", async () => {
   assert.equal(result.identification.candidates[0].candidateId.startsWith("wine_"), true);
 });
 
+test("identifies from one front label without presenting an internal session as a barcode", async () => {
+  let requestBody: Record<string, unknown> | null = null;
+  const labelOnlyInput: IdentifyWineInput = {
+    ...input(async (_url, init) => {
+      requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return apiResponse(identification("identified", [candidate()]));
+    }),
+    barcode: null,
+    images: [{ bytes: new Uint8Array([1, 2, 3]).buffer, mimeType: "image/jpeg", labelType: "front" }],
+  };
+
+  const result = await requestWineIdentification(labelOnlyInput);
+  assert.equal(result.identification.status, "identified");
+  const serialized = JSON.stringify(requestBody);
+  assert.match(serialized, /Strekkode: ikke tilgjengelig/);
+  assert.doesNotMatch(serialized, /label-session|labelSessionId/i);
+  assert.equal((serialized.match(/input_image/g) ?? []).length, 1);
+});
+
+test("keeps front and back required when a barcode is available", async () => {
+  let calls = 0;
+  const barcodeInput: IdentifyWineInput = {
+    ...input(async () => {
+      calls += 1;
+      return apiResponse(identification("identified", [candidate()]));
+    }),
+    images: [{ bytes: new Uint8Array([1, 2, 3]).buffer, mimeType: "image/jpeg", labelType: "front" }],
+  };
+
+  await assert.rejects(
+    requestWineIdentification(barcodeInput),
+    (error: unknown) => error instanceof WineIdentificationError && error.status === 400 && /front- og baketikett/.test(error.message),
+  );
+  assert.equal(calls, 0);
+});
+
+test("requires a front label when no barcode is available", async () => {
+  const labelOnlyInput: IdentifyWineInput = {
+    ...input(async () => apiResponse(identification("identified", [candidate()]))),
+    barcode: null,
+    images: [{ bytes: new Uint8Array([1, 2, 3]).buffer, mimeType: "image/jpeg", labelType: "extra" }],
+  };
+
+  await assert.rejects(
+    requestWineIdentification(labelOnlyInput),
+    (error: unknown) => error instanceof WineIdentificationError && error.status === 400 && /frontetiketten/.test(error.message),
+  );
+});
+
 test("keeps multiple candidates as an array", async () => {
   const result = await requestWineIdentification(input(async () => apiResponse(identification("ambiguous", [
     candidate({ confidence: "medium" }),

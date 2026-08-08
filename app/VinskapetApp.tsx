@@ -9,6 +9,7 @@ import {
   CircleCheck,
   Clock3,
   Copy,
+  ExternalLink,
   Grape,
   Home,
   Info,
@@ -56,6 +57,7 @@ type AppUser = { id: string; email: string; displayName: string; isDemo: boolean
 type Cellar = { id: string; name: string; createdBy: string; membershipRole: string; role: string; joinedAt: string };
 type Member = { id: string; email: string; displayName: string; joinedAt: string };
 type Tag = { id: string; name: string; color: string; wineCount: number };
+type AvailableBottle = { purchaseDate: string; priceNokOre: number; addedAt: string; addedBy: string };
 
 type Wine = {
   vintageId: string;
@@ -82,6 +84,7 @@ type Wine = {
   totalCount: number;
   latestAdded: string;
   tagIds: string[];
+  availableBottles: AvailableBottle[];
 };
 
 type Consumption = {
@@ -166,9 +169,16 @@ function compareWines(left: Wine, right: Wine, sort: WineSort): number {
 
 function displayDate(value: string | null | undefined): string {
   if (!value) return "—";
-  const date = new Date(value.endsWith("Z") || value.includes("+") ? value : `${value.replace(" ", "T")}Z`);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(value)
+    ? new Date(`${value}T12:00:00`)
+    : new Date(value.endsWith("Z") || value.includes("+") ? value : `${value.replace(" ", "T")}Z`);
   if (Number.isNaN(date.getTime())) return value;
   return new Intl.DateTimeFormat("nb-NO", { day: "numeric", month: "short", year: "numeric" }).format(date);
+}
+
+function displayPrice(priceNokOre: number): string {
+  if (!priceNokOre) return "Pris ikke oppgitt";
+  return new Intl.NumberFormat("nb-NO", { style: "currency", currency: "NOK" }).format(priceNokOre / 100);
 }
 
 function drinkWindow(wine: Pick<Wine, "drinkStart" | "drinkEnd">): string {
@@ -408,9 +418,12 @@ export default function VinskapetApp() {
       setRatingItem(consumed);
       setToast({ message: `${wine.name} er registrert som drukket.`, undoId: result.consumptionId });
       await load(true);
+      return { ok: true as const };
     } catch (caught) {
-      setToast({ message: caught instanceof Error ? caught.message : "Flasken kunne ikke registreres." });
+      const message = caught instanceof Error ? caught.message : "Flasken kunne ikke registreres.";
+      setToast({ message });
       await load(true);
+      return { ok: false as const, message };
     }
   }, [action, data, load]);
 
@@ -478,7 +491,7 @@ export default function VinskapetApp() {
         <CellarSelector data={data} onSelect={(cellarId) => void switchCellar(cellarId)} disabled={syncing} />
         <button className="sidebar-scan-action" type="button" onClick={openScanner}>
           <span className="sidebar-scan-action__icon"><ScanLine aria-hidden="true" /></span>
-          <span className="sidebar-scan-action__copy"><b>Skann flaske</b><small>Åpner kamera</small></span>
+          <span className="sidebar-scan-action__copy"><b>Skann flaske</b><small>Legg til, drikk eller fjern</small></span>
           <ChevronRight aria-hidden="true" />
         </button>
         <nav aria-label="Hovedmeny">
@@ -587,9 +600,11 @@ export default function VinskapetApp() {
             const wine = data.wines.find((item) => item.vintageId === vintageId);
             if (wine) { setScannerOpen(false); setDetailWine(wine); }
           }}
-          onDrink={(vintageId) => {
+          onDrink={async (vintageId) => {
             const wine = data.wines.find((item) => item.vintageId === vintageId);
-            if (wine) void drinkWine(wine);
+            if (!wine) throw new Error("Vinen finnes ikke lenger i vinskapet.");
+            const result = await drinkWine(wine);
+            if (!result.ok) throw new Error(result.message);
           }}
         />
       )}
@@ -702,12 +717,12 @@ function HomeScreen({ data, onScan, onOpen, onDrink }: { data: AppData; onScan: 
           <p>{focus.length ? `${focus.length} ${focus.length === 1 ? "vin fortjener" : "viner fortjener"} oppmerksomheten din nå.` : "Vinskapet er i fin balanse akkurat nå."}</p>
         </div>
         <button className="hero-scan-button" type="button" onClick={onScan}>
-          <span><ScanLine aria-hidden="true" /></span><b>Skann flaske</b><small>Legg til eller drikk</small>
+          <span><ScanLine aria-hidden="true" /></span><b>Skann flaske</b><small>Legg til, drikk eller fjern</small>
         </button>
       </section>
 
       <section className="stat-grid" aria-label="Oversikt">
-        <div className="stat-card stat-card--primary"><WineIcon aria-hidden="true" /><span><b>{data.stats.available}</b><small>flasker totalt</small></span></div>
+        <div className="stat-card"><WineIcon aria-hidden="true" /><span><b>{data.stats.available}</b><small>flasker totalt</small></span></div>
         <div className="stat-card"><AlertTriangle aria-hidden="true" /><span><b>{overdue.length}</b><small>bør drikkes</small></span></div>
         <div className="stat-card"><Clock3 aria-hidden="true" /><span><b>{soon.length}</b><small>drikk snart</small></span></div>
         <div className="stat-card"><Sparkles aria-hidden="true" /><span><b>{ready.length}</b><small>klare nå</small></span></div>
@@ -955,6 +970,7 @@ function TagManager({ tags, action, refresh }: { tags: Tag[]; action: <T>(payloa
 function WineDetail({ wine, tags, action, refresh, onClose, onDrink }: { wine: Wine; tags: Tag[]; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void>; onClose: () => void; onDrink: (wine: Wine) => void }) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [showMoreInfo, setShowMoreInfo] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
   const [purchase, setPurchase] = useState<PurchaseDetails>(defaultPurchaseDetails);
   const [purchaseError, setPurchaseError] = useState<string | null>(null);
@@ -966,7 +982,19 @@ function WineDetail({ wine, tags, action, refresh, onClose, onDrink }: { wine: W
   const [tagBusy, setTagBusy] = useState(false);
   const [tagBusyId, setTagBusyId] = useState<string | null>(null);
   const [tagError, setTagError] = useState<string | null>(null);
+  const addFormRef = useRef<HTMLFormElement | null>(null);
+  const removeFormRef = useRef<HTMLFormElement | null>(null);
   const [form, setForm] = useState({ name: wine.name, producer: wine.producer ?? "", wineType: wine.wineType, country: wine.country ?? "", region: wine.region ?? "", grapes: wine.grapes.join(", "), drinkStart: wine.drinkStart ?? "", drinkEnd: wine.drinkEnd ?? "" });
+  useEffect(() => {
+    const panel = showAddForm ? addFormRef.current : showRemoveForm ? removeFormRef.current : null;
+    if (!panel) return;
+    const frame = window.requestAnimationFrame(() => {
+      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      panel.querySelector<HTMLElement>("h3")?.focus({ preventScroll: true });
+      panel.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [showAddForm, showRemoveForm]);
   const save = async (event: FormEvent) => {
     event.preventDefault(); setBusy(true);
     try { await action({ action: "updateWine", vintageId: wine.vintageId, ...form, grapes: form.grapes }); await refresh(true); setEditing(false); }
@@ -1043,11 +1071,30 @@ function WineDetail({ wine, tags, action, refresh, onClose, onDrink }: { wine: W
       setRemoveError(caught instanceof Error ? caught.message : "Flasken kunne ikke fjernes.");
     } finally { setBusy(false); }
   };
+  const removedCount = Math.max(0, wine.totalCount - wine.availableCount - wine.consumedCount);
+  const publicBarcode = /^\d{8}$|^\d{12,14}$/.test(wine.barcode) ? wine.barcode : null;
+  const publicSourceUrl = wine.sourceUrl && /^https?:\/\//i.test(wine.sourceUrl) ? wine.sourceUrl : null;
   return (
     <Modal title={`${wine.name} ${wine.vintage}`} onClose={onClose} className="wine-detail-modal">
       <div className="detail-hero"><WineArtwork wine={wine} size="large" /><div><StatusPill wine={wine} /><span className="eyebrow">{wineTypeCopy[wine.wineType]} · {wine.vintage}</span><h3>{wine.name}</h3><p>{wine.producer || "Produsent ikke oppgitt"}</p><div className="detail-count"><b>{wine.availableCount}</b><span>flasker på lager</span></div></div></div>
       {editing ? <form className="edit-form" onSubmit={save}><div className="form-grid"><label>Navn<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required /></label><label>Produsent<input value={form.producer} onChange={(event) => setForm({ ...form, producer: event.target.value })} /></label><label>Vintype<select value={form.wineType} onChange={(event) => setForm({ ...form, wineType: event.target.value })}>{Object.entries(wineTypeCopy).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Land<input value={form.country} onChange={(event) => setForm({ ...form, country: event.target.value })} /></label><label>Region<input value={form.region} onChange={(event) => setForm({ ...form, region: event.target.value })} /></label><label>Druer<input value={form.grapes} onChange={(event) => setForm({ ...form, grapes: event.target.value })} /></label><label>Drikk fra<input type="month" value={form.drinkStart} onChange={(event) => setForm({ ...form, drinkStart: event.target.value })} /></label><label>Drikk til<input type="month" value={form.drinkEnd} onChange={(event) => setForm({ ...form, drinkEnd: event.target.value })} /></label></div><div className="button-row"><button type="button" className="secondary-button" onClick={() => setEditing(false)}>Avbryt</button><button className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Check />} Lagre endringer</button></div></form> : <>
         <div className="detail-facts"><div><CalendarRange /><span><small>Anbefalt periode</small><b>{drinkWindow(wine)}</b></span></div><div><MapPin /><span><small>Opprinnelse</small><b>{[wine.region, wine.country].filter(Boolean).join(", ") || "Ikke oppgitt"}</b></span></div><div><Grape /><span><small>Druer</small><b>{wine.grapes.join(", ") || "Ikke oppgitt"}</b></span></div></div>
+        <div className="detail-more">
+          <button className="detail-more-toggle" type="button" aria-expanded={showMoreInfo} aria-controls="wine-more-info" onClick={() => setShowMoreInfo((current) => !current)}><span><Info aria-hidden="true" /><span><b>Mer info</b><small>Kjøp, pris og registrerte opplysninger</small></span></span><ChevronDown className={showMoreInfo ? "open" : ""} aria-hidden="true" /></button>
+          {showMoreInfo && <section className="detail-more-panel" id="wine-more-info" aria-label="Mer informasjon om vinen">
+            <div className="detail-more-heading"><span className="eyebrow">Flaskene på lager</span><h3>Kjøp og pris</h3></div>
+            {wine.availableBottles?.length ? <div className="bottle-info-list">{wine.availableBottles.map((bottle, index) => <article className="bottle-info-card" key={`${bottle.addedAt}-${bottle.purchaseDate}-${index}`}><div><b>Flaske {index + 1}</b><small>{displayPrice(bottle.priceNokOre)}</small></div><dl><div><dt>Kjøpt</dt><dd>{displayDate(bottle.purchaseDate)}</dd></div><div><dt>Lagt til</dt><dd>{displayDate(bottle.addedAt)} av {bottle.addedBy}</dd></div></dl></article>)}</div> : <p className="detail-more-empty">Ingen kjøpsopplysninger er registrert for flaskene på lager.</p>}
+            <div className="detail-more-heading detail-more-heading--record"><span className="eyebrow">Om vinen</span><h3>Registrerte opplysninger</h3></div>
+            <dl className="wine-record-list">
+              {publicBarcode && <div><dt>Strekkode</dt><dd>{publicBarcode}</dd></div>}
+              <div><dt>Registrert totalt</dt><dd>{wine.totalCount} {wine.totalCount === 1 ? "flaske" : "flasker"}</dd></div>
+              <div><dt>Drukket</dt><dd>{wine.consumedCount} {wine.consumedCount === 1 ? "flaske" : "flasker"}</dd></div>
+              {removedCount > 0 && <div><dt>Fjernet</dt><dd>{removedCount} {removedCount === 1 ? "flaske" : "flasker"}</dd></div>}
+            </dl>
+            {wine.drinkExplanation && <div className="drink-explanation"><b>Om den anbefalte perioden</b><p>{wine.drinkExplanation}</p></div>}
+            {publicSourceUrl && <a className="detail-source-link" href={publicSourceUrl} target="_blank" rel="noreferrer">Se kilden til vinopplysningene <ExternalLink aria-hidden="true" /></a>}
+          </section>}
+        </div>
         <section className="detail-section tag-section">
           <div className="section-heading tag-section-heading"><div><span className="eyebrow">Organiser vinen</span><h3>Merkelapper</h3></div><button className={`icon-button tag-add-button ${showTagCreator ? "open" : ""}`} type="button" aria-label={showTagCreator ? "Lukk ny merkelapp" : "Legg til ny merkelapp"} aria-expanded={showTagCreator} onClick={() => { setShowTagCreator((current) => !current); setTagError(null); }}><Plus /></button></div>
           <p className="tag-section-intro">Trykk på merkelappene du vil bruke.</p>
@@ -1061,8 +1108,8 @@ function WineDetail({ wine, tags, action, refresh, onClose, onDrink }: { wine: W
           {!tags.length && <p className="tag-search-hint">Ingen merkelapper ennå. Trykk på pluss for å lage den første.</p>}
           {tagError && <p className="form-error" role="alert"><AlertTriangle />{tagError}</p>}
         </section>
-        {showAddForm && <form className="detail-add-form" onSubmit={add}>
-          <div className="detail-add-form__heading"><span className="eyebrow">Ny flaske</span><h3>Legg til i vinskapet</h3><p>Datoen er satt til i dag. Pris er valgfritt.</p></div>
+        {showAddForm && <form className="detail-add-form" id="detail-add-panel" ref={addFormRef} role="region" aria-labelledby="detail-add-heading" onSubmit={add}>
+          <div className="detail-add-form__heading"><span className="eyebrow">Ny flaske</span><h3 id="detail-add-heading" tabIndex={-1}>Legg til i vinskapet</h3><p>Datoen er satt til i dag. Pris er valgfritt.</p></div>
           <PurchaseFields
             {...purchase}
             compact
@@ -1072,8 +1119,8 @@ function WineDetail({ wine, tags, action, refresh, onClose, onDrink }: { wine: W
           />
           <div className="button-row"><button className="text-button" type="button" onClick={() => setShowAddForm(false)} disabled={busy}>Avbryt</button><button className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Plus />} Legg til flaske</button></div>
         </form>}
-        {showRemoveForm && <form className="detail-remove-form" onSubmit={removeBottle}>
-          <div className="detail-remove-form__heading"><span className="eyebrow">Fjern flaske</span><h3>Fjern én fra beholdningen?</h3><p>Beholdningen reduseres med én. Flasken blir ikke registrert som drukket.</p></div>
+        {showRemoveForm && <form className="detail-remove-form" id="detail-remove-panel" ref={removeFormRef} role="region" aria-labelledby="detail-remove-heading" onSubmit={removeBottle}>
+          <div className="detail-remove-form__heading"><span className="eyebrow">Fjern flaske</span><h3 id="detail-remove-heading" tabIndex={-1}>Fjern én fra beholdningen?</h3><p>Beholdningen reduseres med én. Flasken blir ikke registrert som drukket.</p></div>
           <fieldset className="remove-reason-picker">
             <legend>Hvorfor fjernes flasken?</legend>
             {([
@@ -1085,7 +1132,7 @@ function WineDetail({ wine, tags, action, refresh, onClose, onDrink }: { wine: W
           {removeError && <p className="form-error" role="alert"><AlertTriangle />{removeError}</p>}
           <div className="button-row"><button className="text-button" type="button" onClick={() => setShowRemoveForm(false)} disabled={busy}>Avbryt</button><button className="danger-button" disabled={busy || !wine.availableCount}>{busy ? <LoaderCircle className="spin" /> : <Trash2 />} Fjern flaske</button></div>
         </form>}
-        <div className="detail-actions"><button className="secondary-button" type="button" onClick={() => { setShowAddForm(false); setShowRemoveForm(false); setEditing(true); }}><Pencil /> Rediger</button><button className="secondary-button" type="button" aria-expanded={showAddForm} onClick={() => showAddForm ? setShowAddForm(false) : openAddForm()} disabled={busy}>{showAddForm ? <X /> : <Plus />} {showAddForm ? "Lukk" : "Legg til"}</button><button className="secondary-button detail-remove-button" type="button" aria-expanded={showRemoveForm} onClick={() => showRemoveForm ? setShowRemoveForm(false) : openRemoveForm()} disabled={busy || !wine.availableCount}>{showRemoveForm ? <X /> : <Trash2 />} {showRemoveForm ? "Lukk" : "Fjern"}</button><button className="primary-button" type="button" onClick={() => void onDrink(wine)} disabled={!wine.availableCount}><WineIcon /> Drikk én</button></div>
+        <div className="detail-actions"><button className="secondary-button" type="button" onClick={() => { setShowAddForm(false); setShowRemoveForm(false); setEditing(true); }}><Pencil /> Rediger</button><button className="secondary-button" type="button" aria-expanded={showAddForm} aria-controls="detail-add-panel" onClick={() => showAddForm ? setShowAddForm(false) : openAddForm()} disabled={busy}>{showAddForm ? <X /> : <Plus />} {showAddForm ? "Lukk" : "Legg til"}</button><button className="secondary-button detail-remove-button" type="button" aria-expanded={showRemoveForm} aria-controls="detail-remove-panel" onClick={() => showRemoveForm ? setShowRemoveForm(false) : openRemoveForm()} disabled={busy || !wine.availableCount}>{showRemoveForm ? <X /> : <Trash2 />} {showRemoveForm ? "Lukk" : "Fjern"}</button><button className="primary-button" type="button" onClick={() => void onDrink(wine)} disabled={!wine.availableCount}><WineIcon /> Drikk én</button></div>
       </>}
     </Modal>
   );

@@ -139,6 +139,38 @@ test("bottles persist purchase date and exact NOK price per bottle", async () =>
   db.close();
 });
 
+test("available bottle details stay scoped to the selected cellar", async () => {
+  const db = await database();
+  db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','Ada'),('u2','b@example.no','Bjørn')");
+  db.run("INSERT INTO cellars (id,name,created_by) VALUES ('c1','Ada sitt','u1'),('c2','Bjørn sitt','u2')");
+  db.run("INSERT INTO memberships (cellar_id,user_id) VALUES ('c1','u1'),('c1','u2'),('c2','u2')");
+  db.run("INSERT INTO wine_products (id,cellar_id,barcode,name) VALUES ('p1','c1','11111111','Vin A'),('p2','c2','22222222','Vin B')");
+  db.run("INSERT INTO wine_vintages (id,product_id,vintage_label) VALUES ('v1','p1','2020'),('v2','p2','2021')");
+  db.run(`INSERT INTO bottles (id,cellar_id,vintage_id,status,added_by,added_at,purchase_date,price_nok_ore)
+    VALUES ('b-old','c1','v1','available','u1','2026-08-01 10:00:00','2026-07-01',29990),
+           ('b-new','c1','v1','available','u2','2026-08-03 10:00:00','2026-08-02',34990),
+           ('b-consumed','c1','v1','consumed','u1','2026-08-04 10:00:00','2026-08-04',39990),
+           ('b-other-cellar','c2','v2','available','u2','2026-08-05 10:00:00','2026-08-05',49990),
+           ('b-mismatched-vintage','c1','v2','available','u1','2026-08-06 10:00:00','2026-08-06',59990)`);
+
+  const rows = db.exec(`SELECT
+      b.vintage_id AS vintageId, b.purchase_date AS purchaseDate,
+      b.price_nok_ore AS priceNokOre, b.added_at AS addedAt,
+      u.display_name AS addedBy
+    FROM bottles b
+    JOIN wine_vintages v ON v.id = b.vintage_id
+    JOIN wine_products p ON p.id = v.product_id
+    JOIN users u ON u.id = b.added_by
+    WHERE b.cellar_id = 'c1' AND p.cellar_id = 'c1' AND b.status = 'available'
+    ORDER BY b.vintage_id ASC, b.purchase_date DESC, b.added_at DESC, b.id DESC`)[0].values;
+
+  assert.deepEqual(rows, [
+    ["v1", "2026-08-02", 34990, "2026-08-03 10:00:00", "Bjørn"],
+    ["v1", "2026-07-01", 29990, "2026-08-01 10:00:00", "Ada"],
+  ]);
+  db.close();
+});
+
 test("label metadata and analyses stay scoped to cellar membership", async () => {
   const db = await database();
   db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A'),('u2','b@example.no','B')");

@@ -19,7 +19,7 @@ export type IdentifyWineInput = {
   apiKey: string;
   model?: string;
   fallbackModel?: string;
-  barcode: string;
+  barcode: string | null;
   knownContext?: unknown;
   images: LabelImageInput[];
   safetyIdentifier: string;
@@ -48,12 +48,13 @@ export class WineIdentificationError extends Error {
 }
 
 export const WINE_IDENTIFICATION_SYSTEM_PROMPT = `${WINE_IDENTIFICATION_PROMPT_VERSION}
-Du identifiserer vin fra private bilder av front- og baketikett og returnerer kun JSON som følger skjemaet.
+Du identifiserer vin fra ett eller flere private etikettbilder og returnerer kun JSON som følger skjemaet.
 
 Regler:
 - Skill alltid mellom synlige etikettfakta og eksternt hentet informasjon. Merk hvert feltkrav med origin.
 - Ikke gjett. Bruk null eller en oppføring i missingInformation når data mangler.
 - Årgang er et eget felt og må aldri utledes fra strekkoden eller blandes inn i produktnavnet.
+- Strekkode kan mangle. Da skal du bruke etikettbildene og eventuell databasekontekst, uten å gjette en strekkode.
 - En tidligere strekkodekobling eller databaseoppføring er bare en kandidat; samme strekkode kan brukes for flere årganger.
 - Bruk web_search bare når etikett og databasekontekst ikke er nok. Søk i denne rekkefølgen: produsent/teknisk datablad, offisiell importør, monopol eller offisiell forhandler, appellasjonsorganisasjon, anerkjent vinpublikasjon.
 - Kopierte nettsider er ikke uavhengig bekreftelse. Behold og forklar motstridende kilder.
@@ -166,7 +167,7 @@ async function requestOnce(
         content: [
           {
             type: "input_text",
-            text: `Strekkode: ${input.barcode}\nBilder i rekkefølge: ${input.images.map((image) => image.labelType).join(", ")}\nDatabasekontekst: ${databaseContext}${extraInstruction ? `\n${extraInstruction}` : ""}`,
+            text: `${input.barcode ? `Strekkode: ${input.barcode}` : "Strekkode: ikke tilgjengelig"}\nBilder i rekkefølge: ${input.images.map((image) => image.labelType).join(", ")}\nDatabasekontekst: ${databaseContext}${extraInstruction ? `\n${extraInstruction}` : ""}`,
           },
           ...imageContent,
         ],
@@ -221,8 +222,14 @@ export async function requestWineIdentification(input: IdentifyWineInput): Promi
   if (!input.apiKey.trim()) {
     throw new WineIdentificationError("missing_key", "Bildegjenkjenning er ikke tilgjengelig akkurat nå. Du kan registrere vinen manuelt.", 503);
   }
-  if (input.images.length < 2 || input.images.length > 4) {
-    throw new WineIdentificationError("invalid_response", "Legg til front- og baketikett før analyse.", 400);
+  const hasFront = input.images.some((image) => image.labelType === "front");
+  const hasBack = input.images.some((image) => image.labelType === "back");
+  if (input.images.length < (input.barcode ? 2 : 1) || input.images.length > 4 || !hasFront || (Boolean(input.barcode) && !hasBack)) {
+    throw new WineIdentificationError(
+      "invalid_response",
+      input.barcode ? "Legg til front- og baketikett før analyse." : "Ta bilde av frontetiketten før analyse.",
+      400,
+    );
   }
   const model = input.model?.trim() || DEFAULT_OPENAI_MODEL;
   const fallbackModel = input.fallbackModel?.trim() || DEFAULT_OPENAI_FALLBACK_MODEL;

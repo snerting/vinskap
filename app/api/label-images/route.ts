@@ -5,6 +5,12 @@ import { ensureAppUser, getAppUser, jsonError, requireMember } from "@/lib/serve
 
 export const dynamic = "force-dynamic";
 
+const LABEL_SESSION_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function labelSessionKey(value: string): string | null {
+  return LABEL_SESSION_PATTERN.test(value) ? `label-session:${value.toLowerCase()}` : null;
+}
+
 function value(form: FormData, key: string, maximum = 100): string {
   const entry = form.get(key);
   return typeof entry === "string" ? entry.trim().slice(0, maximum) : "";
@@ -27,8 +33,18 @@ export async function POST(request: Request) {
     const form = await request.formData();
     const cellarId = value(form, "cellarId", 80);
     await requireMember(database, user.userId, cellarId);
-    const barcode = normalizeBarcode(value(form, "barcode", 40));
-    if (!barcode) return Response.json({ error: "Strekkoden er ugyldig." }, { status: 400 });
+    const rawBarcode = value(form, "barcode", 40);
+    const rawLabelSessionId = value(form, "labelSessionId", 60);
+    const barcode = rawBarcode ? normalizeBarcode(rawBarcode) : null;
+    if (rawBarcode && !barcode) return Response.json({ error: "Strekkoden er ugyldig." }, { status: 400 });
+    if (rawBarcode && rawLabelSessionId) {
+      return Response.json({ error: "Bildet kunne ikke knyttes til flasken. Start på nytt og prøv igjen." }, { status: 400 });
+    }
+    const sessionKey = rawBarcode ? null : labelSessionKey(rawLabelSessionId);
+    if (!barcode && !sessionKey) {
+      return Response.json({ error: "Vi mistet koblingen til etikettbildet. Gå tilbake og ta bildet på nytt." }, { status: 400 });
+    }
+    const imageLinkKey = barcode ?? sessionKey;
     const labelType = value(form, "labelType", 20);
     if (!(["front", "back", "extra"] as const).includes(labelType as "front" | "back" | "extra")) {
       return Response.json({ error: "Bildetypen er ugyldig." }, { status: 400 });
@@ -58,7 +74,7 @@ export async function POST(request: Request) {
           id,
           cellarId,
           user.userId,
-          barcode,
+          imageLinkKey,
           r2Key,
           labelType,
           image.size,

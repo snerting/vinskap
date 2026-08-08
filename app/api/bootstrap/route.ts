@@ -8,6 +8,31 @@ function list<T>(result: D1Result<T>): T[] {
   return result.results ?? [];
 }
 
+type AvailableBottleRow = {
+  vintageId: string;
+  purchaseDate: string;
+  priceNokOre: number;
+  addedAt: string;
+  addedBy: string;
+};
+
+type AvailableBottle = Omit<AvailableBottleRow, "vintageId">;
+
+function groupAvailableBottles(result: D1Result<AvailableBottleRow>): Map<string, AvailableBottle[]> {
+  const grouped = new Map<string, AvailableBottle[]>();
+  for (const bottle of list(result)) {
+    const current = grouped.get(bottle.vintageId) ?? [];
+    current.push({
+      purchaseDate: bottle.purchaseDate,
+      priceNokOre: Number(bottle.priceNokOre ?? 0),
+      addedAt: bottle.addedAt,
+      addedBy: bottle.addedBy,
+    });
+    grouped.set(bottle.vintageId, current);
+  }
+  return grouped;
+}
+
 export async function GET(request: Request) {
   try {
     const user = await getAppUser();
@@ -41,7 +66,7 @@ export async function GET(request: Request) {
       });
     }
 
-    const [membersResult, winesResult, consumedResult, tagsResult, statsResult] = await database.batch([
+    const [membersResult, winesResult, consumedResult, tagsResult, statsResult, availableBottlesResult] = await database.batch([
       database.prepare(`SELECT u.id, u.email, u.display_name AS displayName, m.joined_at AS joinedAt
         FROM memberships m JOIN users u ON u.id = m.user_id
         WHERE m.cellar_id = ? ORDER BY m.joined_at ASC`).bind(cellar.id),
@@ -81,8 +106,22 @@ export async function GET(request: Request) {
           SUM(CASE WHEN status = 'available' THEN 1 ELSE 0 END) AS available,
           SUM(CASE WHEN status = 'consumed' THEN 1 ELSE 0 END) AS consumed
         FROM bottles WHERE cellar_id = ?`).bind(cellar.id),
+      database.prepare(`SELECT
+          b.vintage_id AS vintageId, b.purchase_date AS purchaseDate,
+          b.price_nok_ore AS priceNokOre, b.added_at AS addedAt,
+          u.display_name AS addedBy
+        FROM bottles b
+        JOIN wine_vintages v ON v.id = b.vintage_id
+        JOIN wine_products p ON p.id = v.product_id
+        JOIN users u ON u.id = b.added_by
+        WHERE b.cellar_id = ? AND p.cellar_id = ? AND b.status = 'available'
+        ORDER BY b.vintage_id ASC, b.purchase_date DESC, b.added_at DESC, b.id DESC`)
+        .bind(cellar.id, cellar.id),
     ]);
 
+    const availableBottlesByVintage = groupAvailableBottles(
+      availableBottlesResult as D1Result<AvailableBottleRow>,
+    );
     const wines = list(winesResult as D1Result<Record<string, unknown>>).map((wine) => ({
       ...wine,
       availableCount: Number(wine.availableCount ?? 0),
@@ -91,6 +130,7 @@ export async function GET(request: Request) {
       drinkWindowManual: Boolean(wine.drinkWindowManual),
       grapes: safeJsonList(wine.grapesJson),
       tagIds: typeof wine.tagIds === "string" && wine.tagIds ? wine.tagIds.split(",") : [],
+      availableBottles: availableBottlesByVintage.get(String(wine.vintageId)) ?? [],
       grapesJson: undefined,
     }));
     const consumed = list(consumedResult as D1Result<Record<string, unknown>>).map((item) => ({

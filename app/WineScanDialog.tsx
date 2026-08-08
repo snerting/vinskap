@@ -18,13 +18,14 @@ import {
   Plus,
   RotateCcw,
   ScanLine,
+  Search,
   ShieldCheck,
   Sparkles,
   Trash2,
   Wine as WineIcon,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   MAX_LABEL_IMAGES,
   prepareLabelImage,
@@ -32,13 +33,25 @@ import {
   type LabelImageType,
 } from "@/lib/image-quality";
 import type { WineCandidate, WineIdentification } from "@/lib/wine-identification";
+import { rankInventoryWineMatches } from "@/lib/inventory-wine-match";
 import PurchaseFields, {
   defaultPurchaseDetails,
   purchaseDetailsError,
   type PurchaseDetails,
 } from "./PurchaseFields";
 
-type ScanWine = { vintageId: string };
+type ScanIntent = "add" | "out";
+type ScanWine = {
+  vintageId: string;
+  name: string;
+  producer: string | null;
+  vintage: string;
+  wineType: string;
+  country: string | null;
+  region: string | null;
+  imageUrl: string | null;
+  availableCount: number;
+};
 type KnownLookup = {
   kind: "known";
   product: {
@@ -148,9 +161,9 @@ function Modal({ onClose, children }: { onClose: () => void; children: ReactNode
   }, [onClose]);
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <section className="modal-card scan-modal label-scan-modal" role="dialog" aria-modal="true" aria-label="Skann eller legg til vin">
+      <section className="modal-card scan-modal label-scan-modal" role="dialog" aria-modal="true" aria-label="Legg til, drikk eller fjern flaske">
         <header className="modal-header">
-          <h2>Skann vin</h2>
+          <h2>Skann flaske</h2>
           <button className="icon-button" type="button" onClick={onClose} aria-label="Lukk"><X aria-hidden="true" /></button>
         </header>
         {children}
@@ -159,14 +172,21 @@ function Modal({ onClose, children }: { onClose: () => void; children: ReactNode
   );
 }
 
-function ScanProgress({ active }: { active: "barcode" | "front" | "back" | "analysis" | "confirm" }) {
-  const steps = [
+type ProgressStep = "barcode" | "front" | "back" | "analysis" | "confirm" | "find" | "outcome";
+
+function ScanProgress({ active, intent }: { active: ProgressStep; intent: ScanIntent }) {
+  const steps: ReadonlyArray<readonly [ProgressStep, string]> = intent === "add" ? [
     ["barcode", "Strekkode"],
     ["front", "Front"],
     ["back", "Bakside"],
     ["analysis", "Finn vin"],
     ["confirm", "Sjekk"],
-  ] as const;
+  ] : [
+    ["find", "Finn flaske"],
+    ["analysis", "Les etikett"],
+    ["confirm", "Sjekk"],
+    ["outcome", "Velg"],
+  ];
   const activeIndex = steps.findIndex(([id]) => id === active);
   return (
     <ol className="scan-progress" aria-label="Fremdrift">
@@ -248,8 +268,10 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const controlsRef = useRef<IScannerControls | null>(null);
   const capturedRef = useRef<CapturedImage[]>([]);
-  const [mode, setMode] = useState<"camera" | "manual" | "lookup" | "known" | "labels" | "analysis" | "candidates" | "form" | "error">("camera");
+  const [mode, setMode] = useState<"intent" | "method" | "camera" | "manual" | "lookup" | "known" | "labels" | "analysis" | "candidates" | "inventory" | "outcome" | "form" | "error">("intent");
+  const [intent, setIntent] = useState<ScanIntent | null>(null);
   const [code, setCode] = useState("");
+  const [labelSessionId] = useState(() => crypto.randomUUID());
   const [message, setMessage] = useState("");
   const [known, setKnown] = useState<KnownLookup | null>(null);
   const [selectedVintage, setSelectedVintage] = useState("");
@@ -263,6 +285,12 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
   const [candidateBaseline, setCandidateBaseline] = useState<WineForm | null>(null);
   const [knownPurchase, setKnownPurchase] = useState<PurchaseDetails>(defaultPurchaseDetails);
   const [purchaseError, setPurchaseError] = useState<string | null>(null);
+  const [selectedOutWine, setSelectedOutWine] = useState<ScanWine | null>(null);
+  const [inventoryQuery, setInventoryQuery] = useState("");
+  const [showAllInventory, setShowAllInventory] = useState(false);
+  const [showRemovalReasons, setShowRemovalReasons] = useState(false);
+  const [removalReason, setRemovalReason] = useState<"given_away" | "broken" | "other">("other");
+  const [outError, setOutError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const stopCamera = useCallback(() => { controlsRef.current?.stop(); controlsRef.current = null; }, []);
@@ -273,6 +301,37 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
     capturedRef.current.forEach((image) => URL.revokeObjectURL(image.previewUrl));
   }, [stopCamera]);
 
+  const chooseIntent = (nextIntent: ScanIntent) => {
+    stopCamera();
+    setIntent(nextIntent);
+    setCode("");
+    setKnown(null);
+    setProductSuggestion(null);
+    setIdentification(null);
+    setSelectedOutWine(null);
+    setInventoryQuery("");
+    setShowAllInventory(false);
+    setShowRemovalReasons(false);
+    setOutError(null);
+    setMessage("");
+    setMode("method");
+  };
+
+  const chooseLabelPhoto = () => {
+    stopCamera();
+    setCode("");
+    setMessage("");
+    setMode("labels");
+  };
+
+  const chooseOutWine = (wine: ScanWine) => {
+    setSelectedOutWine(wine);
+    setShowRemovalReasons(false);
+    setRemovalReason("other");
+    setOutError(null);
+    setMode("outcome");
+  };
+
   const showIdentification = useCallback((nextRunId: string, next: WineIdentification) => {
     setRunId(nextRunId);
     setIdentification(next);
@@ -280,10 +339,13 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
     if (next.status === "insufficient_image") {
       setMessage("Bildene var ikke tydelige nok. Ta dem på nytt i godt lys, og få med hele etiketten.");
       setMode("labels");
+    } else if (intent === "out") {
+      setShowAllInventory(next.candidates.length === 0);
+      setMode("inventory");
     } else {
       setMode("candidates");
     }
-  }, []);
+  }, [intent]);
 
   const lookup = useCallback(async (barcode: string) => {
     stopCamera();
@@ -293,20 +355,28 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
       const result = await parseResponse<LookupResponse>(await fetch(`/api/lookup/${encodeURIComponent(barcode)}?cellar=${encodeURIComponent(cellarId)}`, { cache: "no-store" }));
       if (result.kind === "known") {
         setKnown(result);
-        setSelectedVintage(result.vintages[0]?.vintageId ?? "");
+        const firstVintage = intent === "out"
+          ? result.vintages.find((vintage) => vintage.availableCount > 0)
+          : result.vintages[0];
+        setSelectedVintage(firstVintage?.vintageId ?? "");
         setKnownPurchase(defaultPurchaseDetails());
         setPurchaseError(null);
         setMode("known");
       } else if (result.kind === "identification") {
         showIdentification(result.runId, result.identification);
       } else {
+        if (intent === "out") setCode("");
         if (result.lookup.kind === "found") {
           const suggestion = result.lookup.product;
           setProductSuggestion(suggestion);
-          setMessage("Vi fant noen opplysninger fra strekkoden. Ta bilder av etiketten for å finne riktig vin og årgang.");
+          setMessage(intent === "out"
+            ? "Strekkoden er ikke koblet til en flaske i vinskapet. Ta bilde av etiketten, så leter vi blant flaskene dine."
+            : "Vi fant noen opplysninger fra strekkoden. Ta bilder av etiketten for å finne riktig vin og årgang.");
         } else {
           setProductSuggestion(null);
-          setMessage(result.lookup.message);
+          setMessage(intent === "out"
+            ? "Vi fant ikke strekkoden i vinskapet. Ta bilde av etiketten, så prøver vi på nytt."
+            : result.lookup.message);
         }
         setMode("labels");
       }
@@ -314,7 +384,7 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
       setMessage(error instanceof Error ? error.message : "Strekkoden kunne ikke slås opp.");
       setMode("error");
     }
-  }, [cellarId, showIdentification, stopCamera]);
+  }, [cellarId, intent, showIdentification, stopCamera]);
 
   useEffect(() => {
     if (mode !== "camera" || !videoRef.current) return;
@@ -328,12 +398,14 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
       if (cancelled) controls.stop(); else controlsRef.current = controls;
     }).catch(() => {
       if (!cancelled) {
-        setMessage("Kameraet kunne ikke åpnes. Skriv inn strekkoden eller registrer manuelt.");
+        setMessage(intent === "out"
+          ? "Kameraet kunne ikke åpnes. Skriv inn strekkoden, ta et etikettbilde eller velg flasken fra vinskapet."
+          : "Kameraet kunne ikke åpnes. Skriv inn strekkoden, ta etikettbilder eller registrer manuelt.");
         setMode("error");
       }
     });
     return () => { cancelled = true; stopCamera(); };
-  }, [lookup, mode, stopCamera]);
+  }, [intent, lookup, mode, stopCamera]);
 
   const manualSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -403,7 +475,7 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
     if (image.uploaded) return image.uploaded;
     const body = new FormData();
     body.set("cellarId", cellarId);
-    body.set("barcode", code);
+    if (code) body.set("barcode", code); else body.set("labelSessionId", labelSessionId);
     body.set("labelType", image.labelType);
     body.set("width", String(image.width));
     body.set("height", String(image.height));
@@ -425,7 +497,7 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
       const result = await parseResponse<{ runId: string; identification: WineIdentification; cached: boolean }>(await fetch("/api/wine-identification", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cellarId, barcode: code, imageIds: uploaded.map((image) => image.id) }),
+        body: JSON.stringify({ cellarId, ...(code ? { barcode: code } : { labelSessionId }), imageIds: uploaded.map((image) => image.id) }),
       }));
       showIdentification(result.runId, result.identification);
     } catch (error) {
@@ -450,6 +522,46 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
     setForm(next);
     setPurchaseError(null);
     setMode("form");
+  };
+
+  const openInventory = () => {
+    stopCamera();
+    setCode("");
+    setKnown(null);
+    setSelectedVintage("");
+    setInventoryQuery("");
+    setShowAllInventory(true);
+    setMessage("");
+    setMode("inventory");
+  };
+
+  const drinkSelected = async () => {
+    if (!selectedOutWine?.availableCount) return;
+    setBusy(true);
+    setOutError(null);
+    try {
+      await onDrink(selectedOutWine.vintageId);
+    } catch (error) {
+      setOutError(error instanceof Error ? error.message : "Flasken kunne ikke registreres som drukket.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeSelected = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedOutWine?.availableCount) return;
+    setBusy(true);
+    setOutError(null);
+    try {
+      await action({ action: "removeBottle", vintageId: selectedOutWine.vintageId, reason: removalReason });
+      await refresh(true);
+      close();
+    } catch (error) {
+      setOutError(error instanceof Error ? error.message : "Flasken kunne ikke fjernes.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const saveWine = async (event: FormEvent) => {
@@ -484,49 +596,108 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
 
   const front = captured.find((image) => image.labelType === "front");
   const back = captured.find((image) => image.labelType === "back");
-  const qualityReady = Boolean(front && back && captured.every((image) =>
+  const qualityReady = Boolean(front && (intent === "out" || back) && captured.every((image) =>
     !image.issues.some((issue) => issue.severity === "error") && (image.issues.length === 0 || image.warningsAccepted),
   ));
   const selectedKnown = known?.vintages.find((vintage) => vintage.vintageId === selectedVintage);
   const selectedKnownWine = selectedKnown ? wines.find((wine) => wine.vintageId === selectedKnown.vintageId) : null;
+  const rankedInventory = useMemo(
+    () => rankInventoryWineMatches(wines, identification?.candidates ?? []).map((match) => match.wine),
+    [identification?.candidates, wines],
+  );
+  const inventoryChoices = useMemo(() => {
+    const source = showAllInventory ? wines.filter((wine) => wine.availableCount > 0) : rankedInventory;
+    const query = inventoryQuery.trim().toLocaleLowerCase("nb-NO");
+    return source
+      .filter((wine) => !query || `${wine.name} ${wine.producer ?? ""} ${wine.vintage}`.toLocaleLowerCase("nb-NO").includes(query))
+      .sort((left, right) => left.name.localeCompare(right.name, "nb-NO") || right.vintage.localeCompare(left.vintage, "nb-NO"));
+  }, [inventoryQuery, rankedInventory, showAllInventory, wines]);
 
+  const scanIntent = intent ?? "add";
+  const labelTypes: LabelImageType[] = intent === "out" ? ["front"] : ["front", "back"];
   const codeReadout = code ? <div className="source-note scan-code-readout"><ScanLine aria-hidden="true" /><span><small>Skannet strekkode</small><b>{code}</b></span></div> : null;
 
   return (
     <Modal onClose={close}>
-      {mode === "camera" && <><ScanProgress active="barcode" /><div className="camera-view"><video ref={videoRef} muted playsInline aria-label="Kamerabilde for strekkodeskanning" /><div className="scan-frame"><span /><span /><span /><span /></div><div className="camera-copy"><b>Hold strekkoden innenfor rammen</b><small>Vi ber om etikettbilder etterpå.</small></div><button className="camera-manual" type="button" onClick={() => { stopCamera(); setMode("manual"); }}><Keyboard /> Skriv inn koden</button></div></>}
+      {mode === "intent" && <div className="scan-choice-screen">
+        <header><span className="eyebrow">Først velger du handling</span><h3>Hva vil du gjøre?</h3><p>Da viser vi bare stegene du trenger.</p></header>
+        <div className="scan-intent-grid">
+          <button type="button" className="scan-intent-card scan-intent-card--add" onClick={() => chooseIntent("add")}>
+            <span><Plus aria-hidden="true" /></span><b>Legg til flaske</b><small>Registrer en ny flaske i vinskapet.</small><ChevronRight aria-hidden="true" />
+          </button>
+          <button type="button" className="scan-intent-card" onClick={() => chooseIntent("out")}>
+            <span><WineIcon aria-hidden="true" /></span><b>Drikk eller fjern</b><small>Finn en flaske som skal ut av vinskapet.</small><ChevronRight aria-hidden="true" />
+          </button>
+        </div>
+      </div>}
 
-      {mode === "manual" && <><ScanProgress active="barcode" /><form className="scan-step" onSubmit={manualSubmit}><button className="back-button" type="button" onClick={() => setMode("camera")}><ArrowLeft /> Tilbake til kamera</button><div className="step-icon"><Keyboard /></div><span className="eyebrow">Skriv inn strekkoden</span><h3>Skriv inn nummeret under strekkoden</h3><p>Du finner nummeret rett under de svarte strekene.</p><label>Strekkode<input inputMode="numeric" autoComplete="off" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))} placeholder="7090057530011" /></label><button className="primary-button" disabled={!code}>Finn vinen <ChevronRight /></button></form></>}
+      {mode === "method" && intent && <div className="scan-choice-screen scan-method-screen">
+        <button className="back-button choice-back-button" type="button" onClick={() => { setIntent(null); setMode("intent"); }}><ArrowLeft /> Tilbake</button>
+        <header><span className="eyebrow">{intent === "add" ? "Legg til flaske" : "Drikk eller fjern"}</span><h3>Hvordan vil du finne vinen?</h3><p>{intent === "add" ? "Bruk strekkoden eller etiketten på flasken." : "Vi leter bare blant flaskene som allerede er i vinskapet."}</p></header>
+        <div className="scan-method-list">
+          <button type="button" onClick={() => setMode("camera")}><span><ScanLine aria-hidden="true" /></span><b>Skann strekkoden</b><small>Hold kameraet mot koden på flasken.</small><ChevronRight aria-hidden="true" /></button>
+          <button type="button" onClick={chooseLabelPhoto}><span><Camera aria-hidden="true" /></span><b>{intent === "out" ? "Ta bilde av etiketten" : "Ta etikettbilder"}</b><small>{intent === "out" ? "Passer når flasken ikke har strekkode." : "Vi leser navn, produsent og årgang."}</small><ChevronRight aria-hidden="true" /></button>
+          {intent === "out"
+            ? <button type="button" onClick={openInventory}><span><Search aria-hidden="true" /></span><b>Velg fra vinskapet</b><small>Finn flasken i listen din.</small><ChevronRight aria-hidden="true" /></button>
+            : <button type="button" onClick={openManual}><span><Keyboard aria-hidden="true" /></span><b>Registrer manuelt</b><small>Fyll inn opplysningene selv.</small><ChevronRight aria-hidden="true" /></button>}
+        </div>
+      </div>}
 
-      {mode === "lookup" && <><ScanProgress active="barcode" /><div className="scan-step scan-loading" role="status"><LoaderCircle className="spin" /><span className="eyebrow">Strekkode {code}</span><h3>Ser etter vinen</h3><p>Vi sjekker om vinen allerede finnes i vinskapet.</p></div></>}
+      {mode === "camera" && <><ScanProgress active={scanIntent === "out" ? "find" : "barcode"} intent={scanIntent} /><div className="camera-view"><video ref={videoRef} muted playsInline aria-label="Kamerabilde for strekkodeskanning" /><button className="camera-back-button" type="button" onClick={() => { stopCamera(); setMode("method"); }}><ArrowLeft /> Bytt måte</button><div className="scan-frame"><span /><span /><span /><span /></div><div className="camera-copy"><b>Hold strekkoden innenfor rammen</b><small>{scanIntent === "out" ? "Vi finner flasken i vinskapet ditt." : "Vi finner vinen og hjelper deg å legge den til."}</small></div><button className="camera-manual" type="button" onClick={() => { stopCamera(); setMode("manual"); }}><Keyboard /> Skriv inn koden</button></div></>}
 
-      {mode === "error" && <><ScanProgress active="barcode" /><div className="scan-step"><div className="step-icon step-icon--warning"><AlertTriangle /></div><h3>Vi trenger en annen vei</h3><p>{message}</p>{codeReadout}<div className="button-row"><button className="secondary-button" type="button" onClick={() => setMode("camera")}><Camera /> Prøv kamera igjen</button><button className="primary-button" type="button" onClick={() => setMode("manual")}><Keyboard /> Skriv inn kode</button></div><button className="text-button manual-fallback" type="button" onClick={openManual}>Registrer vin manuelt</button></div></>}
+      {mode === "manual" && <><ScanProgress active={scanIntent === "out" ? "find" : "barcode"} intent={scanIntent} /><form className="scan-step" onSubmit={manualSubmit}><button className="back-button" type="button" onClick={() => setMode("camera")}><ArrowLeft /> Tilbake til kamera</button><div className="step-icon"><Keyboard /></div><span className="eyebrow">Skriv inn strekkoden</span><h3>Skriv inn nummeret under strekkoden</h3><p>Du finner nummeret rett under de svarte strekene.</p><label>Strekkode<input inputMode="numeric" autoComplete="off" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))} placeholder="7090057530011" /></label><button className="primary-button" disabled={!code}>Finn vinen <ChevronRight /></button></form></>}
 
-      {mode === "known" && known && <><ScanProgress active="confirm" /><div className="scan-result">
-        <div className="found-banner"><CircleCheck /><span><small>Finnes i vinskapet – velg årgang</small><b>{known.product.name}</b><em>{known.product.producer || "Produsent ikke oppgitt"}</em></span></div>
+      {mode === "lookup" && <><ScanProgress active={scanIntent === "out" ? "find" : "barcode"} intent={scanIntent} /><div className="scan-step scan-loading" role="status"><LoaderCircle className="spin" /><span className="eyebrow">Strekkode {code}</span><h3>Ser etter vinen</h3><p>{scanIntent === "out" ? "Vi leter blant flaskene i vinskapet ditt." : "Vi sjekker om vinen allerede finnes i vinskapet."}</p></div></>}
+
+      {mode === "error" && <><ScanProgress active={scanIntent === "out" ? "find" : "barcode"} intent={scanIntent} /><div className="scan-step"><div className="step-icon step-icon--warning"><AlertTriangle /></div><h3>Vi trenger en annen vei</h3><p>{message}</p>{codeReadout}<div className="button-row"><button className="secondary-button" type="button" onClick={() => setMode("camera")}><Camera /> Prøv kamera igjen</button><button className="primary-button" type="button" onClick={() => setMode("manual")}><Keyboard /> Skriv inn kode</button></div>{scanIntent === "out" ? <><button className="text-button manual-fallback" type="button" onClick={chooseLabelPhoto}>Ta bilde av etiketten</button><button className="text-button" type="button" onClick={openInventory}>Velg fra vinskapet</button></> : <button className="text-button manual-fallback" type="button" onClick={openManual}>Registrer vin manuelt</button>}</div></>}
+
+      {mode === "known" && known && <><ScanProgress active="confirm" intent={scanIntent} /><div className="scan-result">
+        <div className="found-banner"><CircleCheck /><span><small>{scanIntent === "out" ? "Fant vinen i vinskapet – velg årgang" : "Vinen finnes fra før – velg årgang"}</small><b>{known.product.name}</b><em>{known.product.producer || "Produsent ikke oppgitt"}</em></span></div>
         {codeReadout}
-        <fieldset className="vintage-picker"><legend>Velg riktig årgang</legend>{known.vintages.map((vintage) => <label key={vintage.vintageId} className={selectedVintage === vintage.vintageId ? "selected" : ""} aria-label={`Velg årgang ${vintage.vintage}`}><input type="radio" name="known-vintage" checked={selectedVintage === vintage.vintageId} onChange={() => setSelectedVintage(vintage.vintageId)} /><span><b>{vintage.vintage}</b><small>{vintage.availableCount} på lager · {vintage.drinkEnd ? `drikk innen ${vintage.drinkEnd.slice(0, 4)}` : "ukjent drikkeperiode"}</small></span></label>)}</fieldset>
-        <PurchaseFields
-          {...knownPurchase}
-          compact
-          error={purchaseError}
-          onPurchaseDateChange={(purchaseDate) => { setKnownPurchase((current) => ({ ...current, purchaseDate })); setPurchaseError(null); }}
-          onPurchasePriceChange={(purchasePrice) => { setKnownPurchase((current) => ({ ...current, purchasePrice })); setPurchaseError(null); }}
-        />
-        <div className="known-actions"><button className="secondary-button" type="button" disabled={busy || !selectedKnown} onClick={() => void addKnown()}><Plus /> Legg til flaske</button><button className="primary-button" type="button" disabled={busy || !selectedKnown?.availableCount || !selectedKnownWine} onClick={() => selectedKnown && void onDrink(selectedKnown.vintageId)}><WineIcon /> Drikk én</button><button className="text-button" type="button" disabled={!selectedKnownWine} onClick={() => selectedKnown && onOpenWine(selectedKnown.vintageId)}>Se detaljer</button></div>
-        <div className="different-vintage"><b>Finner du ikke riktig årgang?</b><p>Ta bilder av etiketten, så hjelper vi deg videre.</p><button className="secondary-button" type="button" onClick={() => setMode("labels")}><Camera /> Ta etikettbilder</button></div>
+        <fieldset className="vintage-picker"><legend>Velg riktig årgang</legend>{known.vintages.map((vintage) => {
+          const unavailable = scanIntent === "out" && vintage.availableCount < 1;
+          return <label key={vintage.vintageId} className={`${selectedVintage === vintage.vintageId ? "selected" : ""} ${unavailable ? "disabled" : ""}`} aria-label={`Velg årgang ${vintage.vintage}`}><input type="radio" name="known-vintage" checked={selectedVintage === vintage.vintageId} disabled={unavailable} onChange={() => setSelectedVintage(vintage.vintageId)} /><span><b>{vintage.vintage}</b><small>{vintage.availableCount} på lager · {vintage.drinkEnd ? `drikk innen ${vintage.drinkEnd.slice(0, 4)}` : "ukjent drikkeperiode"}</small></span></label>;
+        })}</fieldset>
+        {scanIntent === "add" ? <>
+          <PurchaseFields
+            {...knownPurchase}
+            compact
+            error={purchaseError}
+            onPurchaseDateChange={(purchaseDate) => { setKnownPurchase((current) => ({ ...current, purchaseDate })); setPurchaseError(null); }}
+            onPurchasePriceChange={(purchasePrice) => { setKnownPurchase((current) => ({ ...current, purchasePrice })); setPurchaseError(null); }}
+          />
+          <div className="known-actions known-actions--single"><button className="primary-button" type="button" disabled={busy || !selectedKnown} onClick={() => void addKnown()}><Plus /> Legg til flaske</button><button className="text-button" type="button" disabled={!selectedKnownWine} onClick={() => selectedKnown && onOpenWine(selectedKnown.vintageId)}>Se detaljer</button></div>
+        </> : <div className="known-actions known-actions--single"><button className="primary-button" type="button" disabled={!selectedKnownWine || !selectedKnown?.availableCount} onClick={() => selectedKnownWine && chooseOutWine(selectedKnownWine)}><ChevronRight /> Fortsett med denne flasken</button><button className="text-button" type="button" disabled={!selectedKnownWine} onClick={() => selectedKnown && onOpenWine(selectedKnown.vintageId)}>Se detaljer</button></div>}
+        <div className="different-vintage"><b>Finner du ikke riktig årgang?</b><p>{scanIntent === "out" ? "Ta bilde av etiketten eller velg flasken fra vinskapet." : "Ta bilder av etiketten, så hjelper vi deg videre."}</p><div className="button-row"><button className="secondary-button" type="button" onClick={scanIntent === "out" ? chooseLabelPhoto : () => setMode("labels")}><Camera /> {scanIntent === "out" ? "Ta etikettbilde" : "Ta etikettbilder"}</button>{scanIntent === "out" && <button className="text-button" type="button" onClick={openInventory}>Velg fra vinskapet</button>}</div></div>
       </div></>}
 
-      {mode === "labels" && <><ScanProgress active={!front ? "front" : !back ? "back" : "analysis"} /><div className="label-capture"><header><span className="eyebrow">Etikettbilder</span><h3>Ta bilde av begge etikettene</h3><p>Hold flasken i godt lys, og få med hele etiketten.</p></header>{message && <div className="inline-alert" role="status"><AlertTriangle aria-hidden="true" /><span>{message}</span></div>}<div className="label-grid">{(["front", "back"] as const).map((type) => {
+      {mode === "labels" && <><ScanProgress active={scanIntent === "out" ? "find" : !front ? "front" : !back ? "back" : "analysis"} intent={scanIntent} /><div className="label-capture"><header><span className="eyebrow">{scanIntent === "out" ? "Finn flasken uten strekkode" : "Etikettbilder"}</span><h3>{scanIntent === "out" ? "Ta bilde av frontetiketten" : "Ta bilde av begge etikettene"}</h3><p>{scanIntent === "out" ? "Få med navn, produsent og årgang. Du kan legge til flere bilder hvis noe er uklart." : "Hold flasken i godt lys, og få med hele etiketten."}</p></header>{message && <div className="inline-alert" role="status"><AlertTriangle aria-hidden="true" /><span>{message}</span></div>}<div className={`label-grid ${scanIntent === "out" ? "label-grid--single" : ""}`}>{labelTypes.map((type) => {
         const image = captured.find((item) => item.labelType === type);
         return <div className={`label-slot ${image ? "has-image" : ""}`} key={type}>{image ? <><img src={image.previewUrl} alt={`${labelName(type)} som skal brukes`} /><div className="label-slot__top"><span>{labelName(type)}</span><button type="button" onClick={() => removeImage(image.localId)} aria-label={`Fjern ${labelName(type).toLowerCase()}`}><Trash2 /></button></div><QualityFeedback image={image} onAccept={() => acceptWarnings(image.localId)} /><label className="retake-button" aria-label={`Ta ${labelName(type).toLowerCase()} på nytt`}><RotateCcw /> Ta på nytt<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => void captureImage(type, event.target.files?.[0])} /></label></> : <label className="capture-button" aria-label={`Ta ${labelName(type).toLowerCase()}`}><Camera /><b>{preparingType === type ? "Gjør bildet klart …" : `Ta ${labelName(type).toLowerCase()}`}</b><small>{type === "front" ? "Navn, produsent og årgang" : "Opplysninger på baksiden"}</small><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={preparingType !== null} onChange={(event) => void captureImage(type, event.target.files?.[0])} /></label>}</div>;
-      })}</div><div className="extra-images">{captured.filter((image) => image.labelType === "extra").map((image, index) => <div className="extra-image" key={image.localId}><img src={image.previewUrl} alt={`Ekstra etikett ${index + 1}`} /><span>Ekstra {index + 1}</span><button type="button" onClick={() => removeImage(image.localId)} aria-label={`Fjern ekstra etikett ${index + 1}`}><Trash2 /></button><QualityFeedback image={image} onAccept={() => acceptWarnings(image.localId)} /></div>)}{captured.length < MAX_LABEL_IMAGES && <label className="add-extra" aria-label="Legg til ekstra etikett"><ImagePlus /><span><b>Legg til et ekstra bilde</b><small>Hvis noe er vanskelig å lese</small></span><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={preparingType !== null} onChange={(event) => void captureImage("extra", event.target.files?.[0])} /></label>}</div><div className="label-actions"><button className="text-button" type="button" onClick={openManual}>Registrer manuelt</button><button className="primary-button" type="button" disabled={!qualityReady || busy} onClick={() => void analyze()}><Sparkles /> Finn vinen</button></div></div></>}
+      })}</div><div className="extra-images">{captured.filter((image) => image.labelType === "extra").map((image, index) => <div className="extra-image" key={image.localId}><img src={image.previewUrl} alt={`Ekstra etikett ${index + 1}`} /><span>Ekstra {index + 1}</span><button type="button" onClick={() => removeImage(image.localId)} aria-label={`Fjern ekstra etikett ${index + 1}`}><Trash2 /></button><QualityFeedback image={image} onAccept={() => acceptWarnings(image.localId)} /></div>)}{captured.length < MAX_LABEL_IMAGES && <label className="add-extra" aria-label="Legg til ekstra etikett"><ImagePlus /><span><b>Legg til et ekstra bilde</b><small>Hvis noe er vanskelig å lese</small></span><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={preparingType !== null} onChange={(event) => void captureImage("extra", event.target.files?.[0])} /></label>}</div><div className="label-actions"><button className="text-button" type="button" onClick={scanIntent === "out" ? openInventory : openManual}>{scanIntent === "out" ? "Velg fra vinskapet" : "Registrer manuelt"}</button><button className="primary-button" type="button" disabled={!qualityReady || busy} onClick={() => void analyze()}><Sparkles /> {scanIntent === "out" ? "Finn flasken" : "Finn vinen"}</button></div></div></>}
 
-      {mode === "analysis" && <><ScanProgress active="analysis" /><div className="scan-step analysis-progress" role="status" aria-live="polite"><LoaderCircle className="spin" /><span className="eyebrow">Finner vinen</span><h3>Vi leser etikettene</h3><p>Dette tar vanligvis bare et øyeblikk.</p><ul><li><Check /> Bildene er klare</li><li><LoaderCircle className="spin" /> Finner vinopplysninger</li><li>Snart klart</li></ul></div></>}
+      {mode === "analysis" && <><ScanProgress active="analysis" intent={scanIntent} /><div className="scan-step analysis-progress" role="status" aria-live="polite"><LoaderCircle className="spin" /><span className="eyebrow">{scanIntent === "out" ? "Finner flasken" : "Finner vinen"}</span><h3>Vi leser etiketten{scanIntent === "add" ? "e" : ""}</h3><p>Dette tar vanligvis bare et øyeblikk.</p><ul><li><Check /> {scanIntent === "out" ? "Bildet er klart" : "Bildene er klare"}</li><li><LoaderCircle className="spin" /> {scanIntent === "out" ? "Leter i vinskapet" : "Finner vinopplysninger"}</li><li>Snart klart</li></ul></div></>}
 
-      {mode === "candidates" && identification && <><ScanProgress active="confirm" /><div className="candidate-results"><header><span className="eyebrow">{identification.status === "ambiguous" ? "Flere forslag" : identification.candidates.length ? "Forslag" : "Ikke funnet"}</span><h3>{identification.candidates.length ? "Er dette riktig vin?" : "Vi klarte ikke å finne vinen"}</h3><p>{identification.candidates.length ? (identification.status === "ambiguous" ? "Velg det forslaget som stemmer best med flasken." : "Sjekk navn og årgang før du fortsetter.") : "Ta nye bilder eller registrer vinen manuelt."}</p></header>{(identification.warnings.length > 0 || identification.missingInformation.length > 0) && identification.candidates.length > 0 && <div className="inline-alert"><AlertTriangle /><span>Noen opplysninger mangler eller er usikre. Sjekk detaljene før du fortsetter.</span></div>}{identification.candidates.map((candidate) => <CandidateCard key={candidate.candidateId} candidate={candidate} identification={identification} onChoose={() => chooseCandidate(candidate)} />)}<div className="candidate-actions"><button className="secondary-button" type="button" onClick={() => setMode("labels")}><Camera /> Ta nye bilder</button><button className="text-button" type="button" onClick={openManual}>Registrer manuelt</button></div></div></>}
+      {mode === "candidates" && identification && <><ScanProgress active="confirm" intent="add" /><div className="candidate-results"><header><span className="eyebrow">{identification.status === "ambiguous" ? "Flere forslag" : identification.candidates.length ? "Forslag" : "Ikke funnet"}</span><h3>{identification.candidates.length ? "Er dette riktig vin?" : "Vi klarte ikke å finne vinen"}</h3><p>{identification.candidates.length ? (identification.status === "ambiguous" ? "Velg det forslaget som stemmer best med flasken." : "Sjekk navn og årgang før du fortsetter.") : "Ta nye bilder eller registrer vinen manuelt."}</p></header>{(identification.warnings.length > 0 || identification.missingInformation.length > 0) && identification.candidates.length > 0 && <div className="inline-alert"><AlertTriangle /><span>Noen opplysninger mangler eller er usikre. Sjekk detaljene før du fortsetter.</span></div>}{identification.candidates.map((candidate) => <CandidateCard key={candidate.candidateId} candidate={candidate} identification={identification} onChoose={() => chooseCandidate(candidate)} />)}<div className="candidate-actions"><button className="secondary-button" type="button" onClick={() => setMode("labels")}><Camera /> Ta nye bilder</button><button className="text-button" type="button" onClick={openManual}>Registrer manuelt</button></div></div></>}
 
-      {mode === "form" && <><ScanProgress active="confirm" /><form className="scan-form identification-form" onSubmit={saveWine}>
+      {mode === "inventory" && <><ScanProgress active="confirm" intent="out" /><div className="inventory-match-screen">
+        <header><span className="eyebrow">Sjekk før du fortsetter</span><h3>{!showAllInventory && rankedInventory.length ? "Er dette flasken?" : "Velg flasken fra vinskapet"}</h3><p>{!showAllInventory && rankedInventory.length ? "Vi fant disse mulige treffene blant flaskene dine." : "Bare flasker som er på lager vises her."}</p></header>
+        {(showAllInventory || rankedInventory.length > 3) && <label className="inventory-search"><Search aria-hidden="true" /><input type="search" value={inventoryQuery} onChange={(event) => setInventoryQuery(event.target.value)} placeholder="Søk etter vin, produsent eller årgang" aria-label="Søk blant flaskene i vinskapet" /></label>}
+        {inventoryChoices.length ? <div className="inventory-match-list">{inventoryChoices.map((wine) => <button type="button" className="inventory-match-card" key={wine.vintageId} onClick={() => chooseOutWine(wine)}>
+          <span className={`inventory-match-art inventory-match-art--${wine.wineType}`}>{wine.imageUrl ? <img src={wine.imageUrl} alt="" /> : <WineIcon aria-hidden="true" />}</span>
+          <span><small>{wine.vintage} · {wine.availableCount} {wine.availableCount === 1 ? "flaske" : "flasker"}</small><b>{wine.name}</b><em>{wine.producer || wine.region || wine.country || "Produsent ikke oppgitt"}</em></span><ChevronRight aria-hidden="true" />
+        </button>)}</div> : <div className="inventory-no-match"><Search aria-hidden="true" /><b>Ingen flasker passer søket</b><p>Prøv et annet søk eller ta et nytt etikettbilde.</p></div>}
+        <div className="candidate-actions"><button className="secondary-button" type="button" onClick={() => setMode("labels")}><Camera /> Ta nytt bilde</button>{!showAllInventory && <button className="text-button" type="button" onClick={() => { setShowAllInventory(true); setInventoryQuery(""); }}>Vis alle flasker</button>}</div>
+      </div></>}
+
+      {mode === "outcome" && selectedOutWine && <><ScanProgress active="outcome" intent="out" /><div className="outcome-screen">
+        <button className="back-button" type="button" onClick={() => setMode(known && code ? "known" : "inventory")}><ArrowLeft /> Velg en annen flaske</button>
+        <div className="outcome-wine"><span className={`inventory-match-art inventory-match-art--${selectedOutWine.wineType}`}>{selectedOutWine.imageUrl ? <img src={selectedOutWine.imageUrl} alt="" /> : <WineIcon aria-hidden="true" />}</span><span><small>{selectedOutWine.vintage}</small><b>{selectedOutWine.name}</b><em>{selectedOutWine.producer || "Produsent ikke oppgitt"}</em><strong>{selectedOutWine.availableCount} {selectedOutWine.availableCount === 1 ? "flaske" : "flasker"} på lager</strong></span></div>
+        {!showRemovalReasons ? <div className="outcome-choice"><header><span className="eyebrow">Siste steg</span><h3>Hva skjer med flasken?</h3><p>Velg om den skal registreres som drukket eller bare fjernes fra beholdningen.</p></header><button className="primary-button" type="button" disabled={busy} onClick={() => void drinkSelected()}>{busy ? <LoaderCircle className="spin" /> : <WineIcon />} Drikk flasken</button><button className="secondary-button detail-remove-button" type="button" disabled={busy} onClick={() => setShowRemovalReasons(true)}><Trash2 /> Fjern av en annen grunn</button><button className="text-button" type="button" disabled={busy} onClick={() => onOpenWine(selectedOutWine.vintageId)}>Se detaljer om vinen</button></div> : <form className="scan-remove-form" onSubmit={removeSelected}><div><span className="eyebrow">Fjern flaske</span><h3>Hvorfor fjernes den?</h3><p>Flasken blir ikke registrert som drukket.</p></div><fieldset className="remove-reason-picker"><legend>Velg en grunn</legend>{([['given_away', 'Gitt bort'], ['broken', 'Knust eller skadet'], ['other', 'Annet']] as const).map(([value, label]) => <label key={value} className={removalReason === value ? "selected" : ""}><input type="radio" name="scan-removal-reason" value={value} checked={removalReason === value} onChange={() => { setRemovalReason(value); setOutError(null); }} /><span>{label}</span></label>)}</fieldset><div className="button-row"><button className="text-button" type="button" disabled={busy} onClick={() => setShowRemovalReasons(false)}>Tilbake</button><button className="danger-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Trash2 />} Fjern flasken</button></div></form>}
+        {outError && <p className="form-error outcome-error" role="alert"><AlertTriangle />{outError}</p>}
+      </div></>}
+
+      {mode === "form" && <>{(selectedCandidate || productSuggestion || captured.length > 0) && <ScanProgress active="confirm" intent="add" />}<form className="scan-form identification-form" onSubmit={saveWine}>
         <div className="identification-form__intro"><span className="eyebrow">{selectedCandidate || productSuggestion ? "Sjekk opplysningene" : "Legg til vin"}</span><h3>{selectedCandidate || productSuggestion ? "Stemmer dette?" : "Opplysninger om vinen"}</h3><p>{selectedCandidate || productSuggestion ? "Du kan endre det som ikke stemmer." : "Fyll inn det du vet. Du kan endre dette senere."}</p></div>
         {message && <div className="inline-alert"><AlertTriangle /><span>{message}</span></div>}
         <div className="form-grid">

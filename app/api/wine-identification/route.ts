@@ -17,7 +17,7 @@ import { normalizeBarcode } from "@/lib/wine-logic";
 
 export const dynamic = "force-dynamic";
 
-type Payload = { cellarId?: unknown; barcode?: unknown; imageIds?: unknown };
+type Payload = { cellarId?: unknown; barcode?: unknown; labelSessionId?: unknown; imageIds?: unknown };
 type ImageRow = {
   id: string;
   labelType: "front" | "back" | "extra";
@@ -35,6 +35,12 @@ type ExistingRun = {
   expiresAt: string;
   createdAt: string;
 };
+
+const LABEL_SESSION_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function labelSessionKey(value: string): string | null {
+  return LABEL_SESSION_PATTERN.test(value) ? `label-session:${value.toLowerCase()}` : null;
+}
 
 function text(value: unknown, maximum = 100): string {
   return String(value ?? "").trim().slice(0, maximum);
@@ -86,11 +92,26 @@ export async function POST(request: Request) {
     const body = await request.json() as Payload;
     const cellarId = text(body.cellarId, 80);
     await requireMember(database, user.userId, cellarId);
-    const barcode = normalizeBarcode(text(body.barcode, 40));
-    if (!barcode) return Response.json({ error: "Strekkoden er ugyldig." }, { status: 400 });
+    const rawBarcode = text(body.barcode, 40);
+    const rawLabelSessionId = text(body.labelSessionId, 60);
+    const barcode = rawBarcode ? normalizeBarcode(rawBarcode) : null;
+    if (rawBarcode && !barcode) return Response.json({ error: "Strekkoden er ugyldig." }, { status: 400 });
+    if (rawBarcode && rawLabelSessionId) {
+      return Response.json({ error: "Bildene kunne ikke knyttes til flasken. Start på nytt og prøv igjen." }, { status: 400 });
+    }
+    const sessionKey = rawBarcode ? null : labelSessionKey(rawLabelSessionId);
+    if (!barcode && !sessionKey) {
+      return Response.json({ error: "Vi mistet koblingen til etikettbildet. Gå tilbake og ta bildet på nytt." }, { status: 400 });
+    }
+    const imageLinkKey = barcode ?? sessionKey;
+    const labelOnly = barcode === null;
     const requestedImageIds = imageIds(body.imageIds);
-    if (requestedImageIds.length < 2 || requestedImageIds.length > 4) {
-      return Response.json({ error: "Legg til front- og baketikett, og maksimalt to ekstra bilder." }, { status: 400 });
+    if (requestedImageIds.length < (labelOnly ? 1 : 2) || requestedImageIds.length > 4) {
+      return Response.json({
+        error: labelOnly
+          ? "Ta bilde av frontetiketten. Du kan legge til baketiketten og ekstra bilder hvis det trengs."
+          : "Legg til front- og baketikett, og maksimalt to ekstra bilder.",
+      }, { status: 400 });
     }
 
     const placeholders = requestedImageIds.map(() => "?").join(",");
@@ -98,12 +119,16 @@ export async function POST(request: Request) {
       mime_type AS mimeType, sha256 FROM label_images
       WHERE cellar_id = ? AND barcode = ? AND id IN (${placeholders})
       ORDER BY CASE label_type WHEN 'front' THEN 0 WHEN 'back' THEN 1 ELSE 2 END, created_at ASC`)
-      .bind(cellarId, barcode, ...requestedImageIds)
+      .bind(cellarId, imageLinkKey, ...requestedImageIds)
       .all<ImageRow>();
     const rows = imageResult.results ?? [];
     if (rows.length !== requestedImageIds.length) return Response.json({ error: "Ett eller flere bilder finnes ikke i dette vinskapet." }, { status: 404 });
-    if (!rows.some((image) => image.labelType === "front") || !rows.some((image) => image.labelType === "back")) {
-      return Response.json({ error: "Front- og baketikett er nødvendig før analyse." }, { status: 400 });
+    const hasFront = rows.some((image) => image.labelType === "front");
+    const hasBack = rows.some((image) => image.labelType === "back");
+    if (!hasFront || (!labelOnly && !hasBack)) {
+      return Response.json({
+        error: labelOnly ? "Et bilde av frontetiketten er nødvendig før analyse." : "Front- og baketikett er nødvendig før analyse.",
+      }, { status: 400 });
     }
 
     const imageSetMaterial = rows.map((image) => `${image.labelType}:${image.sha256}`).sort().join("|");
@@ -112,7 +137,7 @@ export async function POST(request: Request) {
       fallback_model AS fallbackModel, used_fallback AS usedFallback, expires_at AS expiresAt, created_at AS createdAt
       FROM identification_runs WHERE cellar_id = ? AND barcode = ? AND image_set_hash = ?
       AND prompt_version = ? AND schema_version = ? LIMIT 1`)
-      .bind(cellarId, barcode, imageSetHash, WINE_IDENTIFICATION_PROMPT_VERSION, WINE_IDENTIFICATION_SCHEMA_VERSION)
+      .bind(cellarId, imageLinkKey, imageSetHash, WINE_IDENTIFICATION_PROMPT_VERSION, WINE_IDENTIFICATION_SCHEMA_VERSION)
       .first<ExistingRun>();
 
     if (existing?.status === "completed" && existing.responseJson && new Date(existing.expiresAt) > new Date()) {
@@ -146,14 +171,14 @@ export async function POST(request: Request) {
         await database.prepare(`INSERT INTO identification_runs
           (id, cellar_id, requested_by, barcode, image_set_hash, status, prompt_version, schema_version, expires_at)
           VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`) 
-          .bind(runId, cellarId, user.userId, barcode, imageSetHash, WINE_IDENTIFICATION_PROMPT_VERSION, WINE_IDENTIFICATION_SCHEMA_VERSION, expiresAt)
+          .bind(runId, cellarId, user.userId, imageLinkKey, imageSetHash, WINE_IDENTIFICATION_PROMPT_VERSION, WINE_IDENTIFICATION_SCHEMA_VERSION, expiresAt)
           .run();
       } catch {
         existing = await database.prepare(`SELECT id, status, response_json AS responseJson, model,
           fallback_model AS fallbackModel, used_fallback AS usedFallback, expires_at AS expiresAt, created_at AS createdAt
           FROM identification_runs WHERE cellar_id = ? AND barcode = ? AND image_set_hash = ?
           AND prompt_version = ? AND schema_version = ? LIMIT 1`)
-          .bind(cellarId, barcode, imageSetHash, WINE_IDENTIFICATION_PROMPT_VERSION, WINE_IDENTIFICATION_SCHEMA_VERSION)
+          .bind(cellarId, imageLinkKey, imageSetHash, WINE_IDENTIFICATION_PROMPT_VERSION, WINE_IDENTIFICATION_SCHEMA_VERSION)
           .first<ExistingRun>();
         if (existing?.status === "completed" && existing.responseJson) {
           return Response.json({ runId: existing.id, identification: JSON.parse(existing.responseJson), cached: true, model: existing.model, usedFallback: Boolean(existing.usedFallback) });
@@ -178,7 +203,7 @@ export async function POST(request: Request) {
       model: process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL,
       fallbackModel: process.env.OPENAI_FALLBACK_MODEL || DEFAULT_OPENAI_FALLBACK_MODEL,
       barcode,
-      knownContext: await knownContext(database, cellarId, barcode),
+      knownContext: barcode ? await knownContext(database, cellarId, barcode) : null,
       images: openAIImages,
       safetyIdentifier,
     });
