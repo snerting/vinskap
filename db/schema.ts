@@ -21,6 +21,11 @@ export const users = sqliteTable("users", {
   ...timestamps,
 });
 
+export const storageCleanupQueue = sqliteTable("storage_cleanup_queue", {
+  r2Key: text("r2_key").primaryKey(),
+  queuedAt: text("queued_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+});
+
 export const cellars = sqliteTable("cellars", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),

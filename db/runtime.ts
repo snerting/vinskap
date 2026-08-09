@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { purgeQueuedLabelImages } from "@/lib/storage-cleanup";
 
 const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS users (
@@ -7,6 +8,10 @@ const SCHEMA_STATEMENTS = [
     display_name TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS storage_cleanup_queue (
+    r2_key TEXT PRIMARY KEY NOT NULL,
+    queued_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
   `CREATE TABLE IF NOT EXISTS cellars (
     id TEXT PRIMARY KEY NOT NULL,
@@ -279,6 +284,7 @@ export async function ensureSchema(): Promise<D1Database> {
     await ensureVintageProfileColumns(database);
     await ensureProductLookupCacheColumns(database);
     await database.prepare("PRAGMA optimize").run();
+    await purgeQueuedLabelImages(database, getLabelBucket).catch(() => undefined);
   })().catch((error) => {
     schemaPromise = null;
     throw error;

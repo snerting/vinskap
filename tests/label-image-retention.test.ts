@@ -7,6 +7,7 @@ import {
   labelImageUrl,
   type AnalysisImageReference,
 } from "../lib/label-image-retention";
+import { purgeQueuedLabelImages } from "../lib/storage-cleanup";
 
 const images: AnalysisImageReference[] = [
   { id: "front-1", labelType: "front", r2Key: "cellar/labels/front.jpg" },
@@ -49,4 +50,62 @@ test("accepts only private uploaded label images as overview image references", 
   assert.equal(labelImageIdFromUrl("https://example.com/shared-wine.jpg"), null);
   assert.equal(labelImageIdFromUrl("/api/label-images/not-an-image-id"), null);
   assert.equal(labelImageIdFromUrl(null), null);
+});
+
+test("deletes queued private image objects before clearing the cleanup queue", async () => {
+  const statements: string[] = [];
+  const deletedKeys: string[][] = [];
+  const database = {
+    prepare(query: string) {
+      statements.push(query);
+      return {
+        async all<T>() {
+          return { results: [{ r2Key: "cellar/old-front.jpg" }, { r2Key: "cellar/old-back.jpg" }] as T[] };
+        },
+        async run() {
+          return undefined;
+        },
+      };
+    },
+  };
+
+  const deleted = await purgeQueuedLabelImages(database, () => ({
+    async delete(keys) {
+      deletedKeys.push(Array.isArray(keys) ? keys : [keys]);
+    },
+  }));
+
+  assert.equal(deleted, 2);
+  assert.deepEqual(deletedKeys, [["cellar/old-front.jpg", "cellar/old-back.jpg"]]);
+  assert.deepEqual(statements, [
+    "SELECT r2_key AS r2Key FROM storage_cleanup_queue ORDER BY r2_key",
+    "DELETE FROM storage_cleanup_queue",
+  ]);
+});
+
+test("keeps the cleanup queue when private image deletion fails", async () => {
+  const statements: string[] = [];
+  const database = {
+    prepare(query: string) {
+      statements.push(query);
+      return {
+        async all<T>() {
+          return { results: [{ r2Key: "cellar/old-front.jpg" }] as T[] };
+        },
+        async run() {
+          return undefined;
+        },
+      };
+    },
+  };
+
+  await assert.rejects(
+    purgeQueuedLabelImages(database, () => ({
+      async delete() {
+        throw new Error("R2 unavailable");
+      },
+    })),
+    /R2 unavailable/,
+  );
+  assert.deepEqual(statements, ["SELECT r2_key AS r2Key FROM storage_cleanup_queue ORDER BY r2_key"]);
 });

@@ -3,18 +3,73 @@ import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import initSqlJs from "sql.js";
 
-async function database() {
+async function applyMigration(db: { run(sql: string): unknown }, name: string): Promise<void> {
+  const migrationDirectory = new URL("../drizzle/", import.meta.url);
+  const migration = await readFile(new URL(name, migrationDirectory), "utf8");
+  for (const statement of migration.split("--> statement-breakpoint").map((part) => part.trim()).filter(Boolean)) db.run(statement);
+}
+
+async function database(lastMigration?: string) {
   const SQL = await initSqlJs();
   const db = new SQL.Database();
   db.run("PRAGMA foreign_keys = ON");
   const migrationDirectory = new URL("../drizzle/", import.meta.url);
   const migrationFiles = (await readdir(migrationDirectory)).filter((name) => name.endsWith(".sql")).sort();
   for (const name of migrationFiles) {
-    const migration = await readFile(new URL(name, migrationDirectory), "utf8");
-    for (const statement of migration.split("--> statement-breakpoint").map((part) => part.trim()).filter(Boolean)) db.run(statement);
+    if (lastMigration && name > lastMigration) break;
+    await applyMigration(db, name);
   }
   return db;
 }
+
+test("production reset migration preserves users and clears all wine, cellar, analysis, and cache data", async () => {
+  const db = await database("0006_lyrical_fenris.sql");
+  db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','jan@example.no','Jan')");
+  db.run("INSERT INTO cellars (id,name,created_by) VALUES ('c1','Jans vinskap','u1')");
+  db.run("INSERT INTO memberships (cellar_id,user_id,role) VALUES ('c1','u1','owner')");
+  db.run(`INSERT INTO invitations (id,cellar_id,token_hash,expires_at,created_by)
+    VALUES ('invite1','c1','hash','2026-12-31','u1')`);
+  db.run("INSERT INTO wine_products (id,cellar_id,barcode,name) VALUES ('p1','c1','7090057530011','Testvin')");
+  db.run("INSERT INTO wine_vintages (id,product_id,vintage_label) VALUES ('v1','p1','2022')");
+  db.run("INSERT INTO bottles (id,cellar_id,vintage_id,added_by) VALUES ('b1','c1','v1','u1')");
+  db.run("INSERT INTO consumptions (id,cellar_id,bottle_id,user_id) VALUES ('consume1','c1','b1','u1')");
+  db.run("INSERT INTO tags (id,cellar_id,name) VALUES ('tag1','c1','Test')");
+  db.run("INSERT INTO wine_tags (vintage_id,tag_id) VALUES ('v1','tag1')");
+  db.run(`INSERT INTO product_lookup_cache (barcode,provider,status,payload_json,expires_at)
+    VALUES ('7090057530011','test','found','{}','2026-12-31')`);
+  db.run(`INSERT INTO product_lookup_feedback (barcode,cache_version,user_id,verdict)
+    VALUES ('7090057530011',1,'u1','correct')`);
+  db.run(`INSERT INTO identification_runs
+    (id,cellar_id,requested_by,barcode,image_set_hash,prompt_version,schema_version,expires_at)
+    VALUES ('run1','c1','u1','7090057530011','images','prompt','schema','2026-12-31')`);
+  db.run(`INSERT INTO identification_candidates
+    (id,run_id,candidate_id,ordinal,confidence,payload_json)
+    VALUES ('candidate-row','run1','candidate1',0,'high','{}')`);
+  db.run(`INSERT INTO identification_sources
+    (id,run_id,source_id,url,title,retrieved_at,source_type)
+    VALUES ('source-row','run1','source1','https://example.com','Kilde','2026-08-09','web')`);
+  db.run(`INSERT INTO label_images
+    (id,cellar_id,uploaded_by,analysis_run_id,barcode,r2_key,label_type,size_bytes,mime_type,sha256)
+    VALUES ('image1','c1','u1','run1','7090057530011','c1/labels/front.jpg','front',100,'image/jpeg','hash')`);
+  db.run(`INSERT INTO identification_confirmations
+    (id,run_id,candidate_id,cellar_id,confirmed_by,product_id,vintage_id,confirmed_payload_json)
+    VALUES ('confirmation1','run1','candidate1','c1','u1','p1','v1','{}')`);
+
+  await applyMigration(db, "0007_clear-production-test-data.sql");
+
+  assert.equal(db.exec("SELECT COUNT(*) FROM users")[0].values[0][0], 1);
+  const clearedTables = [
+    "cellars", "memberships", "invitations", "wine_products", "wine_vintages", "bottles",
+    "consumptions", "tags", "wine_tags", "product_lookup_cache", "product_lookup_feedback",
+    "identification_runs", "label_images", "identification_candidates", "identification_sources",
+    "identification_confirmations",
+  ];
+  for (const table of clearedTables) {
+    assert.equal(db.exec(`SELECT COUNT(*) FROM ${table}`)[0].values[0][0], 0, `${table} should be empty`);
+  }
+  assert.deepEqual(db.exec("SELECT r2_key FROM storage_cleanup_queue")[0].values, [["c1/labels/front.jpg"]]);
+  db.close();
+});
 
 test("same barcode supports multiple vintages without cross-cellar leakage", async () => {
   const db = await database();

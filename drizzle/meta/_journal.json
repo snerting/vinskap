@@ -50,6 +50,13 @@
       "when": 1786213316556,
       "tag": "0006_lyrical_fenris",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1786293413479,
+      "tag": "0007_clear-production-test-data",
+      "breakpoints": true
     }
   ]
 }
