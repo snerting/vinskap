@@ -367,7 +367,7 @@ select { appearance: none; padding-right: 36px; }
 .detail-facts svg { width: 20px; color: var(--wine); }
 .detail-facts span { display: grid; gap: 3px; }
 .detail-facts small { color: var(--muted); }
-.consumption-review { display: grid; gap: 13px; margin: 0 20px 14px; padding: 17px; border: 1px solid var(--line); border-radius: 18px; background: var(--gold-soft); }
+.detail-section.consumption-review { display: grid; gap: 13px; margin: 0 20px 14px; padding: 17px; border: 1px solid var(--line); border-radius: 18px; background: var(--gold-soft); }
 .consumption-review__heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 14px; }
 .consumption-review__heading > div { display: grid; gap: 3px; }
 .consumption-review__heading h3 { margin: 1px 0; font-family: Georgia, serif; font-size: 1.3rem; font-weight: 500; }
@@ -908,7 +908,7 @@ select { appearance: none; padding-right: 36px; }
   .candidate-card dl { grid-template-columns: 1fr; }
   .cache-verification__actions { grid-template-columns: 1fr; }
   .detail-more { margin-inline: 14px; }
-  .consumption-review { margin-inline: 14px; }
+  .detail-section.consumption-review { margin-inline: 14px; }
   .wine-profile-section { margin-inline: 14px; }
   .detail-more-panel { padding: 14px; }
   .bottle-info-card dl, .wine-record-list { grid-template-columns: 1fr; }

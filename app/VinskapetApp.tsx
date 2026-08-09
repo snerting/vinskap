@@ -237,18 +237,28 @@ async function parseResponse<T>(response: Response): Promise<T> {
 }
 
 function Modal({ title, onClose, children, className = "" }: { title: string; onClose: () => void; children: ReactNode; className?: string }) {
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
   useEffect(() => {
-    const handleKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const frame = window.requestAnimationFrame(() => closeButtonRef.current?.focus());
+    const handleKey = (event: KeyboardEvent) => event.key === "Escape" && onCloseRef.current();
     document.addEventListener("keydown", handleKey);
-    return () => document.removeEventListener("keydown", handleKey);
-  }, [onClose]);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      document.removeEventListener("keydown", handleKey);
+      if (previouslyFocused?.isConnected) previouslyFocused.focus();
+    };
+  }, []);
 
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <section className={`modal-card ${className}`} role="dialog" aria-modal="true" aria-label={title}>
         <header className="modal-header">
           <h2>{title}</h2>
-          <button className="icon-button" type="button" onClick={onClose} aria-label="Lukk">
+          <button ref={closeButtonRef} className="icon-button" type="button" onClick={onClose} aria-label="Lukk">
             <X aria-hidden="true" />
           </button>
         </header>
@@ -466,13 +476,17 @@ export default function VinskapetApp() {
   const undo = useCallback(async (consumptionId: string) => {
     try {
       await action({ action: "undoConsumption", consumptionId });
+      if (detailConsumption?.id === consumptionId) {
+        setDetailWine(null);
+        setDetailConsumption(null);
+      }
       setRatingItem(null);
       setToast({ message: "Flasken er tilbake på lager." });
       await load(true);
     } catch (caught) {
       setToast({ message: caught instanceof Error ? caught.message : "Kunne ikke angre." });
     }
-  }, [action, load]);
+  }, [action, detailConsumption, load]);
 
   if (loading && !data) {
     return (
@@ -523,8 +537,6 @@ export default function VinskapetApp() {
     setDetailWine(wine);
   };
   const openRating = (item: Consumption) => {
-    setDetailWine(null);
-    setDetailConsumption(null);
     setRatingItem(item);
   };
   const navItems: Array<{ id: Tab; label: string; icon: ReactNode }> = [
@@ -621,14 +633,14 @@ export default function VinskapetApp() {
         </nav>
       </div>
 
-      {detailWine && (
+      {detailWine && !ratingItem && (
         <WineDetail
           wine={data.wines.find((wine) => wine.vintageId === detailWine.vintageId) ?? detailWine}
           cellarId={data.cellar?.id ?? ""}
           tags={data.tags}
           action={action}
           refresh={load}
-          consumption={detailConsumption ? data.consumed.find((item) => item.id === detailConsumption.id) ?? detailConsumption : null}
+          consumption={detailConsumption ? data.consumed.find((item) => item.id === detailConsumption.id) ?? null : null}
           onClose={() => { setDetailWine(null); setDetailConsumption(null); }}
           onDrink={drinkWine}
           onRate={openRating}
@@ -904,7 +916,7 @@ function InventoryScreen({ data, inventoryTab, setInventoryTab, onOpen, onOpenCo
         <>
           <div className="history-hint"><Info aria-hidden="true" /><span><b>{consumed.filter((item) => !item.rating).length} uvurderte viner</b><small>Legg til en vurdering når det passer.</small></span></div>
           {consumed.length ? <div className="history-list">{consumed.map((item) => (
-            <button className="history-card" key={item.id} onClick={() => onOpenConsumed(item)} aria-label={`Se detaljer og vurdering for ${item.name} ${item.vintage}`}>
+            <button className="history-card" key={item.id} onClick={() => onOpenConsumed(item)} aria-label={`Se detaljer og vurdering for ${item.name} ${item.vintage}, ${item.rating ? `${item.rating} av 5 stjerner` : "ikke vurdert"}`}>
               <WineArtwork wine={{ ...item, name: item.name }} size="small" />
               <span className="history-card__copy"><small>{displayDate(item.consumedAt)} · {item.consumedBy}</small><b>{item.name}</b><span>{item.vintage} · {item.producer || wineTypeCopy[item.wineType]}</span></span>
               <span className="history-rating">{item.rating ? <>{Array.from({ length: 5 }, (_, index) => <Star key={index} className={index < item.rating! ? "filled" : ""} />)}</> : <em>Vurder</em>}</span>
