@@ -91,6 +91,7 @@ export const wineVintages = sqliteTable(
     drinkConfidence: text("drink_confidence").notNull().default("low"),
     drinkExplanation: text("drink_explanation"),
     drinkWindowManual: integer("drink_window_manual", { mode: "boolean" }).notNull().default(false),
+    screwCap: integer("screw_cap", { mode: "boolean" }),
     foodPairingsJson: text("food_pairings_json").notNull().default("[]"),
     servingStyle: text("serving_style").notNull().default("unknown"),
     servingAdvice: text("serving_advice"),
@@ -200,8 +201,28 @@ export const productLookupCache = sqliteTable("product_lookup_cache", {
   status: text("status").notNull(),
   payloadJson: text("payload_json").notNull(),
   fetchedAt: text("fetched_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  lastEnrichmentAttemptAt: text("last_enrichment_attempt_at"),
+  aiEnrichmentJson: text("ai_enrichment_json"),
+  cacheVersion: integer("cache_version").notNull().default(1),
   expiresAt: text("expires_at").notNull(),
 });
+
+export const productLookupFeedback = sqliteTable(
+  "product_lookup_feedback",
+  {
+    barcode: text("barcode").notNull().references(() => productLookupCache.barcode, { onDelete: "cascade" }),
+    cacheVersion: integer("cache_version").notNull(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    verdict: text("verdict").notNull(),
+    createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+    updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  },
+  (table) => [
+    primaryKey({ columns: [table.barcode, table.cacheVersion, table.userId] }),
+    index("idx_product_lookup_feedback_tally").on(table.barcode, table.cacheVersion, table.verdict),
+    check("product_lookup_feedback_verdict_check", sql`${table.verdict} IN ('correct', 'incorrect')`),
+  ],
+);
 
 export const identificationRuns = sqliteTable(
   "identification_runs",

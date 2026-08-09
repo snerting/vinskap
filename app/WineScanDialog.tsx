@@ -21,6 +21,8 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   Wine as WineIcon,
   X,
@@ -42,6 +44,7 @@ import PurchaseFields, {
 } from "./PurchaseFields";
 
 type ScanIntent = "add" | "out";
+type ScrewCapChoice = "unknown" | "yes" | "no";
 type ScanWine = {
   vintageId: string;
   name: string;
@@ -68,7 +71,14 @@ type KnownLookup = {
     dataSource: string;
     sourceUrl: string | null;
   };
-  vintages: Array<{ vintageId: string; vintage: string; drinkStart: string | null; drinkEnd: string | null; availableCount: number }>;
+  vintages: Array<{
+    vintageId: string;
+    vintage: string;
+    drinkStart: string | null;
+    drinkEnd: string | null;
+    screwCap: boolean | null;
+    availableCount: number;
+  }>;
 };
 type ProductSuggestion = {
   barcode: string;
@@ -83,10 +93,27 @@ type ProductSuggestion = {
   sourceLabel: string;
   sourceUrl: string | null;
 };
+type CacheVerification = {
+  required: boolean;
+  correctVotes: number;
+  incorrectVotes: number;
+  totalVotes: number;
+  userVote: "correct" | "incorrect" | null;
+};
+type ProductCacheDetails = {
+  servedFromCache: true;
+  cacheVersion: number;
+  aiGenerated: boolean;
+  aiEnrichedFields: string[];
+  enrichmentAttempted: boolean;
+  missingFields: string[];
+  verification: CacheVerification;
+};
 type LookupResponse = KnownLookup | {
   kind: "suggestion";
   lookup: { kind: "found"; product: ProductSuggestion } | { kind: "not_found" | "unavailable"; message: string };
   cached: boolean;
+  cache?: ProductCacheDetails;
 } | {
   kind: "identification";
   runId: string;
@@ -118,6 +145,7 @@ type WineForm = PurchaseDetails & {
   grapes: string;
   vintage: string;
   count: number;
+  screwCap: ScrewCapChoice;
   drinkStart: string;
   drinkEnd: string;
 };
@@ -146,6 +174,16 @@ const confidenceCopy = {
   high: { label: "Godt treff", className: "high", description: "Navn og detaljer ser ut til å stemme godt." },
   medium: { label: "Mulig treff", className: "medium", description: "Det meste ser riktig ut, men sjekk detaljene." },
   low: { label: "Usikkert treff", className: "low", description: "Vi er usikre på noen opplysninger. Sjekk nøye." },
+};
+
+const lookupFieldCopy: Record<string, string> = {
+  name: "navn",
+  producer: "produsent",
+  wineType: "vintype",
+  country: "land",
+  region: "region",
+  grapes: "druer",
+  imageUrl: "bilde",
 };
 
 async function parseResponse<T>(response: Response): Promise<T> {
@@ -210,6 +248,7 @@ function emptyForm(): WineForm {
     grapes: "",
     vintage: String(new Date().getFullYear()),
     count: 1,
+    screwCap: "unknown",
     drinkStart: "",
     drinkEnd: "",
     ...defaultPurchaseDetails(),
@@ -237,6 +276,7 @@ function formFromCandidate(candidate: WineCandidate): WineForm {
     grapes: candidate.grapes.join(", "),
     vintage: candidate.vintageYear ? String(candidate.vintageYear) : "Ukjent",
     count: 1,
+    screwCap: "unknown",
     drinkStart: candidate.drinkFromYear ? `${candidate.drinkFromYear}-01` : "",
     drinkEnd: candidate.drinkToYear ? `${candidate.drinkToYear}-12` : "",
     ...defaultPurchaseDetails(),
@@ -256,6 +296,7 @@ function identificationFields(form: WineForm): string {
     region: form.region,
     grapes: form.grapes,
     vintage: form.vintage,
+    screwCap: form.screwCap,
     drinkStart: form.drinkStart,
     drinkEnd: form.drinkEnd,
   });
@@ -277,6 +318,10 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
   const [known, setKnown] = useState<KnownLookup | null>(null);
   const [selectedVintage, setSelectedVintage] = useState("");
   const [productSuggestion, setProductSuggestion] = useState<ProductSuggestion | null>(null);
+  const [productCache, setProductCache] = useState<ProductCacheDetails | null>(null);
+  const [cacheVoteBusy, setCacheVoteBusy] = useState(false);
+  const [cacheVoteMessage, setCacheVoteMessage] = useState("");
+  const [cacheRemoved, setCacheRemoved] = useState(false);
   const [captured, setCaptured] = useState<CapturedImage[]>([]);
   const [preparingType, setPreparingType] = useState<LabelImageType | null>(null);
   const [identification, setIdentification] = useState<WineIdentification | null>(null);
@@ -299,7 +344,12 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
   useEffect(() => { capturedRef.current = captured; }, [captured]);
   useEffect(() => () => {
     stopCamera();
-    capturedRef.current.forEach((image) => URL.revokeObjectURL(image.previewUrl));
+    capturedRef.current.forEach((image) => {
+      URL.revokeObjectURL(image.previewUrl);
+      if (image.uploaded) {
+        void fetch(`/api/label-images/${encodeURIComponent(image.uploaded.id)}`, { method: "DELETE" }).catch(() => undefined);
+      }
+    });
   }, [stopCamera]);
 
   const chooseIntent = (nextIntent: ScanIntent) => {
@@ -308,6 +358,9 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
     setCode("");
     setKnown(null);
     setProductSuggestion(null);
+    setProductCache(null);
+    setCacheVoteMessage("");
+    setCacheRemoved(false);
     setIdentification(null);
     setSelectedOutWine(null);
     setInventoryQuery("");
@@ -355,6 +408,7 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
     try {
       const result = await parseResponse<LookupResponse>(await fetch(`/api/lookup/${encodeURIComponent(barcode)}?cellar=${encodeURIComponent(cellarId)}`, { cache: "no-store" }));
       if (result.kind === "known") {
+        setProductCache(null);
         setKnown(result);
         const firstVintage = intent === "out"
           ? result.vintages.find((vintage) => vintage.availableCount > 0)
@@ -364,17 +418,22 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
         setPurchaseError(null);
         setMode("known");
       } else if (result.kind === "identification") {
+        setProductCache(null);
         showIdentification(result.runId, result.identification);
       } else {
         if (intent === "out") setCode("");
         if (result.lookup.kind === "found") {
           const suggestion = result.lookup.product;
           setProductSuggestion(suggestion);
+          setProductCache(result.cached ? result.cache ?? null : null);
+          setCacheVoteMessage("");
+          setCacheRemoved(false);
           setMessage(intent === "out"
             ? "Strekkoden er ikke koblet til en flaske i vinskapet. Ta bilde av etiketten, så leter vi blant flaskene dine."
             : "Vi fant noen opplysninger fra strekkoden. Ta bilder av etiketten for å finne riktig vin og årgang.");
         } else {
           setProductSuggestion(null);
+          setProductCache(null);
           setMessage(intent === "out"
             ? "Vi fant ikke strekkoden i vinskapet. Ta bilde av etiketten, så prøver vi på nytt."
             : result.lookup.message);
@@ -495,11 +554,27 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
         const index = imagesToUpload.findIndex((source) => source.localId === image.localId);
         return index >= 0 ? { ...image, uploaded: uploaded[index] } : image;
       }));
-      const result = await parseResponse<{ runId: string; identification: WineIdentification; cached: boolean }>(await fetch("/api/wine-identification", {
+      const result = await parseResponse<{
+        runId: string;
+        identification: WineIdentification;
+        cached: boolean;
+        discardedImageIds?: string[];
+      }>(await fetch("/api/wine-identification", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cellarId, ...(code ? { barcode: code } : { labelSessionId }), imageIds: uploaded.map((image) => image.id) }),
+        body: JSON.stringify({
+          cellarId,
+          ...(code ? { barcode: code } : { labelSessionId }),
+          imageIds: uploaded.map((image) => image.id),
+          retainOverviewImage: intent === "add",
+        }),
       }));
+      const discardedImageIds = new Set(result.discardedImageIds ?? []);
+      if (discardedImageIds.size) {
+        setCaptured((current) => current.map((image) => image.uploaded && discardedImageIds.has(image.uploaded.id)
+          ? { ...image, uploaded: undefined }
+          : image));
+      }
       showIdentification(result.runId, result.identification);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Vi klarte ikke å finne vinen. Prøv igjen eller registrer manuelt.");
@@ -565,8 +640,46 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
     }
   };
 
+  const verifyCachedLookup = async (verdict: "correct" | "incorrect") => {
+    if (!productCache || !code || cacheRemoved) return;
+    setCacheVoteBusy(true);
+    setCacheVoteMessage("");
+    try {
+      const result = await parseResponse<{
+        removed: boolean;
+        verification: CacheVerification;
+      }>(await fetch(`/api/lookup/${encodeURIComponent(code)}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ cellarId, cacheVersion: productCache.cacheVersion, verdict }),
+      }));
+      setProductCache((current) => current ? { ...current, verification: result.verification } : current);
+      setCacheRemoved(result.removed);
+      setCacheVoteMessage(result.removed
+        ? "Takk. Dette oppslaget hadde nok negative vurderinger og er nå fjernet fra hurtiglageret."
+        : verdict === "correct"
+          ? "Takk – vurderingen din er registrert."
+          : "Takk. Kontroller og rett opplysningene før du legger vinen i vinskapet.");
+    } catch (error) {
+      setCacheVoteMessage(error instanceof Error ? error.message : "Vurderingen kunne ikke lagres.");
+    } finally {
+      setCacheVoteBusy(false);
+    }
+  };
+
   const saveWine = async (event: FormEvent) => {
     event.preventDefault();
+    const cacheNeedsVerification = Boolean(
+      productSuggestion
+      && !selectedCandidate
+      && productCache?.verification.required
+      && !productCache.verification.userVote
+      && !cacheRemoved,
+    );
+    if (cacheNeedsVerification) {
+      setCacheVoteMessage("Bekreft først om opplysningene fra hurtiglageret stemmer.");
+      return;
+    }
     const validationError = purchaseDetailsError(form);
     if (validationError) {
       setPurchaseError(validationError);
@@ -581,9 +694,9 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
         action: "addWine",
         barcode: code,
         ...form,
-        dataSource: selectedCandidate ? "openai_label" : productSuggestion?.source ?? "manual",
+        dataSource: selectedCandidate ? "openai_label" : productCache?.aiGenerated ? "openai_cache" : productSuggestion?.source ?? "manual",
         sourceUrl: source?.url ?? productSuggestion?.sourceUrl ?? null,
-        imageUrl: captured.find((image) => image.labelType === "front")?.uploaded?.url ?? productSuggestion?.imageUrl ?? null,
+        overviewImageId: captured.find((image) => image.labelType === "front")?.uploaded?.id,
         identificationRunId: selectedCandidate ? runId : undefined,
         identificationCandidateId: selectedCandidate?.candidateId,
         candidateEdited: candidateBaseline ? identificationFields(form) !== identificationFields(candidateBaseline) : false,
@@ -602,6 +715,14 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
   ));
   const selectedKnown = known?.vintages.find((vintage) => vintage.vintageId === selectedVintage);
   const selectedKnownWine = selectedKnown ? wines.find((wine) => wine.vintageId === selectedKnown.vintageId) : null;
+  const cacheNeedsVerification = Boolean(
+    productSuggestion
+    && !selectedCandidate
+    && productCache?.verification.required
+    && !productCache.verification.userVote
+    && !cacheRemoved,
+  );
+  const aiEnrichedLabels = productCache?.aiEnrichedFields.map((field) => lookupFieldCopy[field] ?? field) ?? [];
   const rankedInventory = useMemo(
     () => rankInventoryWineMatches(wines, identification?.candidates ?? []).map((match) => match.wine),
     [identification?.candidates, wines],
@@ -679,7 +800,7 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
 
       {mode === "analysis" && <><ScanProgress active="analysis" intent={scanIntent} /><div className="scan-step analysis-progress" role="status" aria-live="polite"><LoaderCircle className="spin" /><span className="eyebrow">{scanIntent === "out" ? "Finner flasken" : "Finner vinen"}</span><h3>Vi leser etiketten{scanIntent === "add" ? "e" : ""}</h3><p>Dette tar vanligvis bare et øyeblikk.</p><ul><li><Check /> {scanIntent === "out" ? "Bildet er klart" : "Bildene er klare"}</li><li><LoaderCircle className="spin" /> {scanIntent === "out" ? "Leter i vinskapet" : "Finner vinopplysninger"}</li><li>Snart klart</li></ul></div></>}
 
-      {mode === "candidates" && identification && <><ScanProgress active="confirm" intent="add" /><div className="candidate-results"><header><span className="eyebrow">{identification.status === "ambiguous" ? "Flere forslag" : identification.candidates.length ? "Forslag" : "Ikke funnet"}</span><h3>{identification.candidates.length ? "Er dette riktig vin?" : "Vi klarte ikke å finne vinen"}</h3><p>{identification.candidates.length ? (identification.status === "ambiguous" ? "Velg det forslaget som stemmer best med flasken." : "Sjekk navn og årgang før du fortsetter.") : "Ta nye bilder eller registrer vinen manuelt."}</p></header>{(identification.warnings.length > 0 || identification.missingInformation.length > 0) && identification.candidates.length > 0 && <div className="inline-alert"><AlertTriangle /><span>Noen opplysninger mangler eller er usikre. Sjekk detaljene før du fortsetter.</span></div>}{identification.candidates.map((candidate) => <CandidateCard key={candidate.candidateId} candidate={candidate} identification={identification} onChoose={() => chooseCandidate(candidate)} />)}<div className="candidate-actions"><button className="secondary-button" type="button" onClick={() => setMode("labels")}><Camera /> Ta nye bilder</button><button className="text-button" type="button" onClick={openManual}>Registrer manuelt</button></div></div></>}
+      {mode === "candidates" && identification && <><ScanProgress active="confirm" intent="add" /><div className="candidate-results"><header><span className="eyebrow">{identification.status === "ambiguous" ? "Flere forslag" : identification.candidates.length ? "Forslag" : "Ikke funnet"}</span><h3>{identification.candidates.length ? "Er dette riktig vin?" : "Vi klarte ikke å finne vinen"}</h3><p>{identification.candidates.length ? (identification.status === "ambiguous" ? "Velg det forslaget som stemmer best med flasken." : "Sjekk navn og årgang før du fortsetter.") : "Ta nye bilder eller registrer vinen manuelt."}</p></header>{identification.candidates.length > 0 && <div className="ai-generated-note" role="note"><Sparkles aria-hidden="true" /><span><b>AI-generert forslag</b><small>Opplysningene kan inneholde feil. Sammenlign dem med flasken før du velger.</small></span></div>}{(identification.warnings.length > 0 || identification.missingInformation.length > 0) && identification.candidates.length > 0 && <div className="inline-alert"><AlertTriangle /><span>Noen opplysninger mangler eller er usikre. Sjekk detaljene før du fortsetter.</span></div>}{identification.candidates.map((candidate) => <CandidateCard key={candidate.candidateId} candidate={candidate} identification={identification} onChoose={() => chooseCandidate(candidate)} />)}<div className="candidate-actions"><button className="secondary-button" type="button" onClick={() => setMode("labels")}><Camera /> Ta nye bilder</button><button className="text-button" type="button" onClick={openManual}>Registrer manuelt</button></div></div></>}
 
       {mode === "inventory" && <><ScanProgress active="confirm" intent="out" /><div className="inventory-match-screen">
         <header><span className="eyebrow">Sjekk før du fortsetter</span><h3>{!showAllInventory && rankedInventory.length ? "Er dette flasken?" : "Velg flasken fra vinskapet"}</h3><p>{!showAllInventory && rankedInventory.length ? "Vi fant disse mulige treffene blant flaskene dine." : "Bare flasker som er på lager vises her."}</p></header>
@@ -700,6 +821,18 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
 
       {mode === "form" && <>{(selectedCandidate || productSuggestion || captured.length > 0) && <ScanProgress active="confirm" intent="add" />}<form className="scan-form identification-form" onSubmit={saveWine}>
         <div className="identification-form__intro"><span className="eyebrow">{selectedCandidate || productSuggestion ? "Sjekk opplysningene" : "Legg til vin"}</span><h3>{selectedCandidate || productSuggestion ? "Stemmer dette?" : "Opplysninger om vinen"}</h3><p>{selectedCandidate || productSuggestion ? "Du kan endre det som ikke stemmer." : "Fyll inn det du vet. Du kan endre dette senere."}</p></div>
+        {selectedCandidate && <div className="ai-generated-note" role="note"><Sparkles aria-hidden="true" /><span><b>AI-generert forslag</b><small>Kontroller alle opplysningene mot etiketten. Tekst laget av AI vises på norsk, men kan fortsatt inneholde feil.</small></span></div>}
+        {!selectedCandidate && productSuggestion && productCache && <div className="ai-generated-note" role="note"><Sparkles aria-hidden="true" /><span><b>{productCache.aiGenerated ? "Cachetreff utfylt med AI" : "Automatisk cachetreff"}</b><small>{productCache.aiGenerated && aiEnrichedLabels.length > 0 ? `AI fylte bare ut manglende felt: ${aiEnrichedLabels.join(", ")}. Eksisterende cachedata ble ikke endret.` : productCache.enrichmentAttempted ? "Vi søkte etter manglende opplysninger, men lot alle eksisterende cachedata stå urørt." : "Opplysningene kommer fra hurtiglageret og kan inneholde feil."}</small></span></div>}
+        {!selectedCandidate && productSuggestion && productCache && <section className={`cache-verification ${cacheRemoved ? "cache-verification--removed" : ""}`} aria-label="Verifiser cachetreff">
+          <div><b>Stemmer opplysningene med flasken?</b><p>Vurder selve forslaget før du eventuelt retter feltene nedenfor.</p></div>
+          {!cacheRemoved && <div className="cache-verification__actions">
+            <button className={productCache.verification.userVote === "correct" ? "selected" : ""} type="button" aria-pressed={productCache.verification.userVote === "correct"} disabled={cacheVoteBusy} onClick={() => void verifyCachedLookup("correct")}><ThumbsUp aria-hidden="true" /> Det stemmer</button>
+            <button className={productCache.verification.userVote === "incorrect" ? "selected" : ""} type="button" aria-pressed={productCache.verification.userVote === "incorrect"} disabled={cacheVoteBusy} onClick={() => void verifyCachedLookup("incorrect")}><ThumbsDown aria-hidden="true" /> Det stemmer ikke</button>
+          </div>}
+          {cacheNeedsVerification && !cacheVoteMessage && <small>Du må velge ett av alternativene før vinen kan legges til.</small>}
+          {productCache.verification.userVote && !cacheRemoved && <small>{productCache.verification.totalVotes} {productCache.verification.totalVotes === 1 ? "vurdering" : "vurderinger"} er registrert for denne cacheversjonen.</small>}
+          {cacheVoteMessage && <small className="cache-verification__message" role="status">{cacheVoteMessage}</small>}
+        </section>}
         {message && <div className="inline-alert"><AlertTriangle /><span>{message}</span></div>}
         <div className="form-grid">
           <label className="full-field">Navn på vinen<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required /></label>
@@ -709,6 +842,7 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
           <label>Region<input value={form.region} onChange={(event) => setForm({ ...form, region: event.target.value })} /></label>
           <label className="full-field">Druer<input value={form.grapes} onChange={(event) => setForm({ ...form, grapes: event.target.value })} /></label>
           <label>Årgang<input inputMode="numeric" value={form.vintage} onChange={(event) => setForm({ ...form, vintage: event.target.value.replace(/[^\dA-Za-zæøåÆØÅ.]/g, "").slice(0, 7) })} /></label>
+          <label>Lukking<select value={form.screwCap} onChange={(event) => setForm({ ...form, screwCap: event.target.value as ScrewCapChoice })}><option value="unknown">Ikke oppgitt</option><option value="yes">Skrukork</option><option value="no">Ikke skrukork</option></select></label>
           <div className="quantity-field"><span className="field-label">Antall flasker</span><span className="inline-quantity"><button type="button" onClick={() => setForm({ ...form, count: Math.max(1, form.count - 1) })} aria-label="Reduser antall"><Minus /></button><b>{form.count}</b><button type="button" onClick={() => setForm({ ...form, count: Math.min(99, form.count + 1) })} aria-label="Øk antall"><Plus /></button></span></div>
           <PurchaseFields
             purchaseDate={form.purchaseDate}
@@ -719,7 +853,7 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
           />
           {selectedCandidate && <><label>Drikk fra<input type="month" value={form.drinkStart} onChange={(event) => setForm({ ...form, drinkStart: event.target.value })} /></label><label>Drikk til<input type="month" value={form.drinkEnd} onChange={(event) => setForm({ ...form, drinkEnd: event.target.value })} /></label></>}
         </div>
-        <button className="primary-button save-wine-button" disabled={busy || !form.name.trim()}>{busy ? <LoaderCircle className="spin" /> : <Check />} Legg til {form.count} {form.count === 1 ? "flaske" : "flasker"}</button>
+        <button className="primary-button save-wine-button" disabled={busy || cacheVoteBusy || cacheNeedsVerification || !form.name.trim()}>{busy ? <LoaderCircle className="spin" /> : <Check />} Legg til {form.count} {form.count === 1 ? "flaske" : "flasker"}</button>
       </form></>}
     </Modal>
   );

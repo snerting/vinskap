@@ -32,6 +32,8 @@ npm run build
 
 De vanlige testene bruker syntetiske, representative bildefixtures og mocker alle Responses API-kall. De dekker blant annet flere kandidater, `insufficient_image`, `not_found`, timeout, rate limit, ugyldig struktur, fallback, cachetreff, flere årganger per strekkode og vinskapavgrensning. `npm test` gjør aldri et ekte OpenAI-kall. En live-test må gjøres manuelt i lokalappen med egen `.env.local`; den er bevisst ikke en del av testskriptene.
 
+Det lokale prøvevinskapet starter tomt. Sett `SEED_DEMO_DATA=true` i `.env.local` bare når du uttrykkelig vil fylle det med demodata.
+
 ## Arkitektur
 
 - **App:** TypeScript, React 19 og Vinext/Vite med serverruter for Cloudflare Workers.
@@ -50,6 +52,8 @@ Kjernetabellene dekker brukere, vinskap, medlemskap, invitasjoner, produkter, å
 
 Samme strekkode gir ett produkt **per vinskap**, men kan ha mange rader i `wine_vintages`. En flaske peker alltid til nøyaktig én årgang. Dermed kan for eksempel samme EAN lagres som både 2019 og 2021 uten feilaktig sammenslåing.
 
+Lukking lagres per årgang som en treverdi: skrukork, ikke skrukork eller ikke oppgitt. Det gjør at eldre rader kan forbli ukjente, samtidig som vinskapet kan filtreres presist på registrert lukking.
+
 «Drikk én» velger én tilgjengelig flaske og kjører en D1-batch med:
 
 1. betinget opprettelse av konsumhistorikk bare hvis flasken fortsatt er tilgjengelig;
@@ -63,6 +67,10 @@ En samtidig nummer-to-operasjon får `409 Conflict` og oppdatert beholdning, ald
 Klienten re-enkoder hvert bilde til JPEG før opplasting. Det fjerner normalt EXIF-data og begrenser dimensjon og filstørrelse. En lett Canvas-kontroll vurderer minimumsoppløsning, mørke, utbrente områder, større gjenskinn, fokus/kantstyrke og om etiketten ser ut til å fylle nok av bildet. Myke varsler kan overstyres fordi kontrollen bare er en indikator; modellen kan fortsatt returnere `insufficient_image`.
 
 Serveren verifiserer faktisk JPEG/PNG/WebP-signatur, størrelse, medlemskap og vinskap før privat R2-lagring. Bilder kan bare leses gjennom en autentisert rute som gjentar medlemskontrollen. R2-nøkler og bilder returneres aldri i bootstrap-data for andre vinskap.
+
+Etter en ferdig AI-analyse slettes bakside- og ekstrabilder fra R2. Ved registrering beholdes første frontetikett midlertidig som mulig oversiktsbilde; hvis registreringen fullføres, beskytter serveren bildet som vinproduktet faktisk refererer til. Avbrytes flyten, fjernes også det midlertidige frontbildet. Når analysen kun brukes til å finne en eksisterende flaske, slettes bare de nye bildene som ble lastet opp til akkurat den analysen. Et eksisterende oversiktsbilde berøres aldri av en ny analyse.
+
+Et oversiktsbilde kan bare settes fra et frontetikettbilde som den innloggede brukeren selv har lastet opp i det aktive vinskapet. Bilder fra produktcache, AI-resultater, eksterne kilder eller andre brukere kopieres ikke inn. Bildet kan senere byttes eller fjernes fra vindetaljene uten å kjøre en ny analyse. Ved et vellykket bytte beholdes det gamle bildet helt til databasen peker på det nye; deretter ryddes det gamle private bildet hvis ingen vin lenger bruker det. Små metadata om analysekjøringen beholdes for deduplisering og etterprøvbarhet.
 
 Analysen bruker OpenAI Responses API kun på serveren, med:
 
@@ -83,7 +91,12 @@ Integrasjonen ligger bak `ProductProvider` og kan byttes uten å endre skannefly
 - produktlesing krever ikke API-nøkkel, men krever identifiserende `User-Agent`;
 - dokumentert grense er 15 produktoppslag per minutt per IP, og tjenesten kan svare `503` ved global belastning;
 - dataene er brukerbidrag og behandles derfor bare som forslag som medlemmet må kontrollere;
-- vellykkede oppslag caches i D1 i 30 dager.
+- vellykkede oppslag caches i D1 i 30 dager;
+- et ufullstendig cachetreff som ikke er forsøkt utfylt den siste uken, kan få ett målrettet AI-kall som bare søker etter tomme felt; eksisterende cachefelt overskrives aldri av dette kallet;
+- AI-genererte og cachede forslag merkes i grensesnittet, og cachetreff må vurderes som «Det stemmer» eller «Det stemmer ikke» før de kan lagres i vinskapet;
+- hver bruker har én vurdering per cacheversjon. Cacheoppføringen fjernes når den har minst 10 vurderinger og «Det stemmer ikke» leder med minst 5. En beriket eller ordinært fornyet cacheversjon får et nytt vurderingsgrunnlag.
+
+Alle brukerrettede fritekstfelt fra etikettanalyse og cacheutfylling instrueres eksplisitt returnert på norsk bokmål. Egennavn, appellasjoner, URL-er og ordrett etikettekst beholdes uoversatt.
 
 [UPCitemDBs offisielle API-plan](https://www.upcitemdb.com/wp/docs/main/development/plan/) ble vurdert som mulig reservekilde, men er ikke aktivert i første versjon: gratiskvoten er 100 samlede kall per dag og 6 oppslag per minutt, og datalisensen er mindre egnet for en lokal, korrigerbar vinkatalog. Vivino og andre tjenester uten tillatt offentlig API skrapes ikke.
 

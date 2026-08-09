@@ -60,6 +60,7 @@ const SCHEMA_STATEMENTS = [
     drink_confidence TEXT NOT NULL DEFAULT 'low',
     drink_explanation TEXT,
     drink_window_manual INTEGER NOT NULL DEFAULT 0,
+    screw_cap INTEGER,
     food_pairings_json TEXT NOT NULL DEFAULT '[]',
     serving_style TEXT NOT NULL DEFAULT 'unknown',
     serving_advice TEXT,
@@ -119,7 +120,19 @@ const SCHEMA_STATEMENTS = [
     status TEXT NOT NULL,
     payload_json TEXT NOT NULL,
     fetched_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_enrichment_attempt_at TEXT,
+    ai_enrichment_json TEXT,
+    cache_version INTEGER NOT NULL DEFAULT 1,
     expires_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS product_lookup_feedback (
+    barcode TEXT NOT NULL REFERENCES product_lookup_cache(barcode) ON DELETE CASCADE,
+    cache_version INTEGER NOT NULL,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    verdict TEXT NOT NULL CHECK(verdict IN ('correct', 'incorrect')),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (barcode, cache_version, user_id)
   )`,
   `CREATE TABLE IF NOT EXISTS identification_runs (
     id TEXT PRIMARY KEY NOT NULL,
@@ -210,11 +223,13 @@ const SCHEMA_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_identification_sources_run ON identification_sources(run_id)`,
   `CREATE INDEX IF NOT EXISTS idx_identification_confirmations_cellar_created ON identification_confirmations(cellar_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_identification_confirmations_run ON identification_confirmations(run_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_product_lookup_feedback_tally ON product_lookup_feedback(barcode, cache_version, verdict)`,
 ];
 
 let schemaPromise: Promise<void> | null = null;
 
 const VINTAGE_PROFILE_COLUMNS = [
+  ["screw_cap", "ALTER TABLE wine_vintages ADD COLUMN screw_cap INTEGER"],
   ["food_pairings_json", "ALTER TABLE wine_vintages ADD COLUMN food_pairings_json TEXT NOT NULL DEFAULT '[]'"],
   ["serving_style", "ALTER TABLE wine_vintages ADD COLUMN serving_style TEXT NOT NULL DEFAULT 'unknown'"],
   ["serving_advice", "ALTER TABLE wine_vintages ADD COLUMN serving_advice TEXT"],
@@ -223,10 +238,25 @@ const VINTAGE_PROFILE_COLUMNS = [
   ["tasting_note", "ALTER TABLE wine_vintages ADD COLUMN tasting_note TEXT"],
 ] as const;
 
+const PRODUCT_LOOKUP_CACHE_COLUMNS = [
+  ["last_enrichment_attempt_at", "ALTER TABLE product_lookup_cache ADD COLUMN last_enrichment_attempt_at TEXT"],
+  ["ai_enrichment_json", "ALTER TABLE product_lookup_cache ADD COLUMN ai_enrichment_json TEXT"],
+  ["cache_version", "ALTER TABLE product_lookup_cache ADD COLUMN cache_version INTEGER NOT NULL DEFAULT 1"],
+] as const;
+
 async function ensureVintageProfileColumns(database: D1Database): Promise<void> {
   const result = await database.prepare("PRAGMA table_info(wine_vintages)").all<{ name: string }>();
   const existing = new Set((result.results ?? []).map((column) => column.name));
   const missing = VINTAGE_PROFILE_COLUMNS.filter(([name]) => !existing.has(name));
+  if (missing.length) {
+    await database.batch(missing.map(([, statement]) => database.prepare(statement)));
+  }
+}
+
+async function ensureProductLookupCacheColumns(database: D1Database): Promise<void> {
+  const result = await database.prepare("PRAGMA table_info(product_lookup_cache)").all<{ name: string }>();
+  const existing = new Set((result.results ?? []).map((column) => column.name));
+  const missing = PRODUCT_LOOKUP_CACHE_COLUMNS.filter(([name]) => !existing.has(name));
   if (missing.length) {
     await database.batch(missing.map(([, statement]) => database.prepare(statement)));
   }
@@ -247,6 +277,7 @@ export async function ensureSchema(): Promise<D1Database> {
   schemaPromise ??= (async () => {
     await database.batch(SCHEMA_STATEMENTS.map((statement) => database.prepare(statement)));
     await ensureVintageProfileColumns(database);
+    await ensureProductLookupCacheColumns(database);
     await database.prepare("PRAGMA optimize").run();
   })().catch((error) => {
     schemaPromise = null;
@@ -267,6 +298,15 @@ export async function seedDemoCellar(database: D1Database, userId: string): Prom
   const profileStatements = () => vintageProfiles.map((profile) => database.prepare(`UPDATE wine_vintages
     SET food_pairings_json = ?, serving_style = ?, serving_advice = ?, aromas_json = ?, flavors_json = ?, tasting_note = ?
     WHERE id = ?`).bind(profile[1], profile[2], profile[3], profile[4], profile[5], profile[6], profile[0]));
+  const demoClosures = [
+    ["demo-vintage-1", 0],
+    ["demo-vintage-2", 1],
+    ["demo-vintage-3", 0],
+    ["demo-vintage-4", 0],
+  ] as const;
+  const closureStatements = () => demoClosures.map(([vintageId, screwCap]) => database.prepare(
+    "UPDATE wine_vintages SET screw_cap = ? WHERE id = ?",
+  ).bind(screwCap, vintageId));
   const exists = await database
     .prepare("SELECT 1 AS found FROM memberships WHERE user_id = ? LIMIT 1")
     .bind(userId)
@@ -278,6 +318,7 @@ export async function seedDemoCellar(database: D1Database, userId: string): Prom
       database.prepare("UPDATE wine_products SET barcode = '7090057530035' WHERE id = 'demo-product-3'"),
       database.prepare("UPDATE wine_products SET barcode = '7090057530042' WHERE id = 'demo-product-4'"),
       ...profileStatements(),
+      ...closureStatements(),
     ]);
     return;
   }
@@ -315,6 +356,7 @@ export async function seedDemoCellar(database: D1Database, userId: string): Prom
     );
   }
   statements.push(...profileStatements());
+  statements.push(...closureStatements());
 
   const bottleCounts = [3, 2, 1, 1];
   bottleCounts.forEach((count, vintageIndex) => {

@@ -39,7 +39,9 @@ export async function GET(request: Request) {
     const user = await getAppUser();
     if (!user) return Response.json({ error: "Du må logge inn." }, { status: 401 });
     const database = await ensureAppUser(user);
-    if (user.isDemo) await seedDemoCellar(database, user.userId);
+    if (user.isDemo && process.env.SEED_DEMO_DATA === "true") {
+      await seedDemoCellar(database, user.userId);
+    }
 
     const requestedCellar = new URL(request.url).searchParams.get("cellar");
     const cellarsResult = await database
@@ -78,6 +80,7 @@ export async function GET(request: Request) {
           v.vintage_label AS vintage, v.drink_start AS drinkStart, v.drink_end AS drinkEnd,
           v.drink_source AS drinkSource, v.drink_confidence AS drinkConfidence,
           v.drink_explanation AS drinkExplanation, v.drink_window_manual AS drinkWindowManual,
+          v.screw_cap AS screwCap,
           v.food_pairings_json AS foodPairingsJson, v.serving_style AS servingStyle,
           v.serving_advice AS servingAdvice, v.aromas_json AS aromasJson,
           v.flavors_json AS flavorsJson, v.tasting_note AS tastingNote,
@@ -132,6 +135,7 @@ export async function GET(request: Request) {
       consumedCount: Number(wine.consumedCount ?? 0),
       totalCount: Number(wine.totalCount ?? 0),
       drinkWindowManual: Boolean(wine.drinkWindowManual),
+      screwCap: wine.screwCap == null ? null : Boolean(wine.screwCap),
       grapes: safeJsonList(wine.grapesJson),
       foodPairings: normalizeFoodPairings(safeJsonList(wine.foodPairingsJson)),
       servingStyle: normalizeServingStyle(wine.servingStyle),

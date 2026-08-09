@@ -45,6 +45,24 @@ test("wine vintages persist searchable food pairings and sensory profiles", asyn
   db.close();
 });
 
+test("wine vintages persist and filter tri-state screw-cap information", async () => {
+  const db = await database();
+  db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A')");
+  db.run("INSERT INTO cellars (id,name,created_by) VALUES ('c1','A sitt','u1')");
+  db.run("INSERT INTO wine_products (id,cellar_id,barcode,name) VALUES ('p1','c1','7090057530011','Vin A')");
+  db.run(`INSERT INTO wine_vintages (id,product_id,vintage_label,screw_cap)
+    VALUES ('v-yes','p1','2023',1),('v-no','p1','2022',0),('v-unknown','p1','2021',NULL)`);
+
+  assert.deepEqual(
+    db.exec("SELECT id,screw_cap FROM wine_vintages ORDER BY vintage_label DESC")[0].values,
+    [["v-yes", 1], ["v-no", 0], ["v-unknown", null]],
+  );
+  assert.deepEqual(db.exec("SELECT id FROM wine_vintages WHERE screw_cap = 1")[0].values, [["v-yes"]]);
+  assert.deepEqual(db.exec("SELECT id FROM wine_vintages WHERE screw_cap = 0")[0].values, [["v-no"]]);
+  assert.deepEqual(db.exec("SELECT id FROM wine_vintages WHERE screw_cap IS NULL")[0].values, [["v-unknown"]]);
+  db.close();
+});
+
 test("a user can own one cellar and be a member of another", async () => {
   const db = await database();
   db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A'),('u2','b@example.no','B')");
@@ -215,5 +233,30 @@ test("analysis dedupe includes cellar, barcode, image set, prompt and schema ver
     VALUES (lower(hex(randomblob(16))),'c1','u1','7090057530011','same-images','pending','prompt-v1','schema-v1','2099-01-01')`);
   insert();
   assert.throws(insert, /UNIQUE constraint failed/i);
+  db.close();
+});
+
+test("product cache feedback is unique per user and cache version and cascades on removal", async () => {
+  const db = await database();
+  db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A'),('u2','b@example.no','B')");
+  db.run(`INSERT INTO product_lookup_cache
+    (barcode,provider,status,payload_json,expires_at)
+    VALUES ('7090057530011','test','found','{}','2099-01-01')`);
+  db.run(`INSERT INTO product_lookup_feedback (barcode,cache_version,user_id,verdict)
+    VALUES ('7090057530011',1,'u1','correct')
+    ON CONFLICT(barcode,cache_version,user_id) DO UPDATE SET verdict=excluded.verdict`);
+  db.run(`INSERT INTO product_lookup_feedback (barcode,cache_version,user_id,verdict)
+    VALUES ('7090057530011',1,'u1','incorrect')
+    ON CONFLICT(barcode,cache_version,user_id) DO UPDATE SET verdict=excluded.verdict`);
+  assert.deepEqual(db.exec("SELECT user_id,verdict FROM product_lookup_feedback")[0].values, [["u1", "incorrect"]]);
+
+  db.run("UPDATE product_lookup_cache SET cache_version=2 WHERE barcode='7090057530011'");
+  db.run(`INSERT INTO product_lookup_feedback (barcode,cache_version,user_id,verdict)
+    VALUES ('7090057530011',2,'u1','correct'),('7090057530011',2,'u2','correct')`);
+  assert.deepEqual(db.exec(`SELECT cache_version,COUNT(*) FROM product_lookup_feedback
+    GROUP BY cache_version ORDER BY cache_version`)[0].values, [[1, 1], [2, 2]]);
+
+  db.run("DELETE FROM product_lookup_cache WHERE barcode='7090057530011'");
+  assert.equal(db.exec("SELECT COUNT(*) FROM product_lookup_feedback")[0].values[0][0], 0);
   db.close();
 });

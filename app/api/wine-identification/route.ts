@@ -7,6 +7,7 @@ import {
   type LabelImageInput,
 } from "@/lib/openai-wine-identification";
 import { sha256Hex, type AllowedImageMime } from "@/lib/label-image-security";
+import { discardAnalysisImageObjects } from "@/lib/label-image-retention";
 import { ensureAppUser, getAppUser, requireMember } from "@/lib/server-auth";
 import {
   WINE_IDENTIFICATION_PROMPT_VERSION,
@@ -17,7 +18,13 @@ import { normalizeBarcode } from "@/lib/wine-logic";
 
 export const dynamic = "force-dynamic";
 
-type Payload = { cellarId?: unknown; barcode?: unknown; labelSessionId?: unknown; imageIds?: unknown };
+type Payload = {
+  cellarId?: unknown;
+  barcode?: unknown;
+  labelSessionId?: unknown;
+  imageIds?: unknown;
+  retainOverviewImage?: unknown;
+};
 type ImageRow = {
   id: string;
   labelType: "front" | "back" | "extra";
@@ -56,6 +63,21 @@ function recent(value: string, milliseconds: number): boolean {
   const normalized = value.includes("T") ? value : `${value.replace(" ", "T")}Z`;
   const timestamp = new Date(normalized).getTime();
   return Number.isFinite(timestamp) && Date.now() - timestamp < milliseconds;
+}
+
+async function cleanupAnalyzedImages(
+  bucket: R2Bucket,
+  rows: readonly ImageRow[],
+  retainOverviewImage: boolean,
+): Promise<{ discardedImageIds: string[]; imageCleanupPending: boolean }> {
+  try {
+    return {
+      discardedImageIds: await discardAnalysisImageObjects(bucket, rows, retainOverviewImage),
+      imageCleanupPending: false,
+    };
+  } catch {
+    return { discardedImageIds: [], imageCleanupPending: true };
+  }
 }
 
 async function knownContext(database: D1Database, cellarId: string, barcode: string): Promise<unknown> {
@@ -106,6 +128,7 @@ export async function POST(request: Request) {
     }
     const imageLinkKey = barcode ?? sessionKey;
     const labelOnly = barcode === null;
+    const retainOverviewImage = body.retainOverviewImage !== false;
     const requestedImageIds = imageIds(body.imageIds);
     if (requestedImageIds.length < (labelOnly ? 1 : 2) || requestedImageIds.length > 4) {
       return Response.json({
@@ -143,12 +166,14 @@ export async function POST(request: Request) {
 
     if (existing?.status === "completed" && existing.responseJson) {
       const identification = await normalizeWineIdentification(JSON.parse(existing.responseJson));
+      const cleanup = await cleanupAnalyzedImages(getLabelBucket(), rows, retainOverviewImage);
       return Response.json({
         runId: existing.id,
         identification,
         cached: true,
         model: existing.model,
         usedFallback: Boolean(existing.usedFallback),
+        ...cleanup,
       });
     }
     if (existing?.status === "pending" && recent(existing.createdAt, 120_000)) {
@@ -181,7 +206,15 @@ export async function POST(request: Request) {
           .bind(cellarId, imageLinkKey, imageSetHash, WINE_IDENTIFICATION_PROMPT_VERSION, WINE_IDENTIFICATION_SCHEMA_VERSION)
           .first<ExistingRun>();
         if (existing?.status === "completed" && existing.responseJson) {
-          return Response.json({ runId: existing.id, identification: JSON.parse(existing.responseJson), cached: true, model: existing.model, usedFallback: Boolean(existing.usedFallback) });
+          const cleanup = await cleanupAnalyzedImages(getLabelBucket(), rows, retainOverviewImage);
+          return Response.json({
+            runId: existing.id,
+            identification: JSON.parse(existing.responseJson),
+            cached: true,
+            model: existing.model,
+            usedFallback: Boolean(existing.usedFallback),
+            ...cleanup,
+          });
         }
         return Response.json({ error: "De samme bildene analyseres allerede. Vent litt og prøv igjen.", code: "analysis_in_progress" }, { status: 409 });
       }
@@ -227,7 +260,15 @@ export async function POST(request: Request) {
         .bind(crypto.randomUUID(), runId, source.sourceId, source.url, source.title, source.publisher, source.retrievedAt, source.sourceType, JSON.stringify(source.supportsFields)));
     });
     await database.batch(statements);
-    return Response.json({ runId, identification: result.identification, cached: false, model: result.model, usedFallback: result.usedFallback });
+    const cleanup = await cleanupAnalyzedImages(bucket, rows, retainOverviewImage);
+    return Response.json({
+      runId,
+      identification: result.identification,
+      cached: false,
+      model: result.model,
+      usedFallback: result.usedFallback,
+      ...cleanup,
+    });
   } catch (error) {
     const publicError = publicIdentificationError(error);
     if (database && runId) {

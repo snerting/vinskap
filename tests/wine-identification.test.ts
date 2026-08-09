@@ -77,9 +77,11 @@ function input(fetchImplementation: typeof fetch): IdentifyWineInput {
 }
 
 test("accepts a valid identified response without fallback", async () => {
+  let requestBody = "";
   let calls = 0;
-  const result = await requestWineIdentification(input(async () => {
+  const result = await requestWineIdentification(input(async (_url, init) => {
     calls += 1;
+    requestBody = String(init?.body);
     return apiResponse(identification("identified", [candidate()]));
   }));
   assert.equal(calls, 1);
@@ -87,6 +89,7 @@ test("accepts a valid identified response without fallback", async () => {
   assert.equal(result.identification.candidates[0].candidateId.startsWith("wine_"), true);
   assert.deepEqual(result.identification.candidates[0].foodPairings, ["poultry", "vegetables", "cheese"]);
   assert.equal(result.identification.candidates[0].servingStyle, "with_or_without_food");
+  assert.match(requestBody, /norsk bokmål/i);
 });
 
 test("identifies from one front label without presenting an internal session as a barcode", async () => {

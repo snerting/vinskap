@@ -36,6 +36,20 @@
       "when": 1786189760630,
       "tag": "0004_shallow_wallop",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1786212019854,
+      "tag": "0005_grey_bill_hollister",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1786213316556,
+      "tag": "0006_lyrical_fenris",
+      "breakpoints": true
     }
   ]
 }

@@ -1,3 +1,5 @@
+import { getLabelBucket } from "@/db/runtime";
+import { labelImageIdFromUrl, labelImageUrl } from "@/lib/label-image-retention";
 import { estimateDrinkWindow, normalizeBarcode, normalizeVintage, parseStringList } from "@/lib/wine-logic";
 import { normalizeFoodPairings, normalizeServingStyle } from "@/lib/wine-profile";
 import { ensureAppUser, getAppUser, jsonError, requireMember } from "@/lib/server-auth";
@@ -45,6 +47,46 @@ function allowedWineType(value: unknown): string {
   return ["red", "white", "rose", "sparkling", "dessert", "fortified", "other"].includes(result)
     ? result
     : "other";
+}
+
+function screwCapValue(value: unknown): number | null {
+  if (value == null || value === "" || value === "unknown") return null;
+  if (value === true || value === 1 || value === "yes" || value === "true") return 1;
+  if (value === false || value === 0 || value === "no" || value === "false") return 0;
+  fail("Velg en gyldig type lukking.");
+}
+
+async function ownedFrontImageUrl(
+  database: D1Database,
+  imageId: string,
+  cellarId: string,
+  userId: string,
+): Promise<string> {
+  const image = await database.prepare(`SELECT id FROM label_images
+    WHERE id = ? AND cellar_id = ? AND uploaded_by = ? AND label_type = 'front' LIMIT 1`)
+    .bind(imageId, cellarId, userId)
+    .first<{ id: string }>();
+  if (!image) fail("Frontbildet finnes ikke, eller tilhører en annen bruker.", 404);
+  return labelImageUrl(image.id);
+}
+
+async function deleteUnreferencedLabelImage(database: D1Database, imageUrl: string | null): Promise<void> {
+  const imageId = labelImageIdFromUrl(imageUrl);
+  if (!imageId) return;
+  const image = await database.prepare(`SELECT li.r2_key AS r2Key
+    FROM label_images li
+    WHERE li.id = ? AND NOT EXISTS (
+      SELECT 1 FROM wine_products p WHERE p.image_url = ?
+    ) LIMIT 1`)
+    .bind(imageId, labelImageUrl(imageId))
+    .first<{ r2Key: string }>();
+  if (!image) return;
+  try {
+    await getLabelBucket().delete(image.r2Key);
+    await database.prepare("DELETE FROM label_images WHERE id = ?").bind(imageId).run();
+  } catch {
+    // The old image is no longer visible. Keep its metadata so cleanup can be retried safely.
+  }
 }
 
 export async function POST(request: Request) {
@@ -114,8 +156,12 @@ export async function POST(request: Request) {
       const country = text(body.country, 80) || null;
       const region = text(body.region, 100) || null;
       const grapes = parseStringList(body.grapes);
-      let imageUrl = text(body.imageUrl, 500) || null;
-      let dataSource = ["open_food_facts", "upcitemdb", "local_sample", "openai_label"].includes(text(body.dataSource, 30))
+      const screwCap = screwCapValue(body.screwCap);
+      const overviewImageId = text(body.overviewImageId, 80);
+      const imageUrl = overviewImageId
+        ? await ownedFrontImageUrl(database, overviewImageId, cellarId, user.userId)
+        : null;
+      let dataSource = ["open_food_facts", "upcitemdb", "local_sample", "openai_label", "openai_cache"].includes(text(body.dataSource, 30))
         ? text(body.dataSource, 30)
         : "manual";
       let sourceUrl = text(body.sourceUrl, 500) || null;
@@ -134,20 +180,18 @@ export async function POST(request: Request) {
       if (identificationRunId || identificationCandidateId) {
         if (!identificationRunId || !identificationCandidateId) fail("Forslaget kunne ikke lagres. Prøv på nytt eller registrer manuelt.");
         const candidateRow = await database.prepare(`SELECT c.payload_json AS payloadJson,
-          (SELECT li.id FROM label_images li WHERE li.analysis_run_id = r.id AND li.cellar_id = r.cellar_id
-            AND li.label_type = 'front' ORDER BY li.created_at ASC LIMIT 1) AS frontImageId,
           (SELECT s.url FROM identification_sources s WHERE s.run_id = r.id ORDER BY s.rowid ASC LIMIT 1) AS sourceUrl
           FROM identification_candidates c JOIN identification_runs r ON r.id = c.run_id
-          WHERE r.id = ? AND c.candidate_id = ? AND r.cellar_id = ? AND r.status = 'completed' LIMIT 1`)
-          .bind(identificationRunId, identificationCandidateId, cellarId)
-          .first<{ payloadJson: string; frontImageId: string | null; sourceUrl: string | null }>();
+          WHERE r.id = ? AND c.candidate_id = ? AND r.cellar_id = ? AND r.requested_by = ?
+            AND r.status = 'completed' LIMIT 1`)
+          .bind(identificationRunId, identificationCandidateId, cellarId, user.userId)
+          .first<{ payloadJson: string; sourceUrl: string | null }>();
         if (!candidateRow) fail("Forslaget kunne ikke lagres. Prøv på nytt eller registrer manuelt.", 404);
         try {
           identificationCandidate = JSON.parse(candidateRow.payloadJson) as Record<string, unknown>;
         } catch {
           fail("Forslaget kunne ikke lagres. Prøv på nytt eller registrer manuelt.", 409);
         }
-        imageUrl = candidateRow.frontImageId ? `/api/label-images/${candidateRow.frontImageId}` : imageUrl;
         sourceUrl = candidateRow.sourceUrl;
         dataSource = "openai_label";
       }
@@ -175,6 +219,12 @@ export async function POST(request: Request) {
           .run();
       }
       if (!product) fail("Vinen kunne ikke lagres.", 500);
+      if (imageUrl) {
+        await database.prepare(`UPDATE wine_products SET image_url = COALESCE(image_url, ?),
+          updated_at = CURRENT_TIMESTAMP WHERE id = ? AND cellar_id = ?`)
+          .bind(imageUrl, product.id, cellarId)
+          .run();
+      }
 
       const foodPairings = normalizeFoodPairings(identificationCandidate?.foodPairings);
       const servingStyle = normalizeServingStyle(identificationCandidate?.servingStyle);
@@ -211,8 +261,8 @@ export async function POST(request: Request) {
         const vintageId = crypto.randomUUID();
         await database.prepare(`INSERT OR IGNORE INTO wine_vintages
           (id, product_id, vintage_label, drink_start, drink_end, drink_source, drink_confidence, drink_explanation,
-            drink_window_manual, food_pairings_json, serving_style, serving_advice, aromas_json, flavors_json, tasting_note)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            drink_window_manual, screw_cap, food_pairings_json, serving_style, serving_advice, aromas_json, flavors_json, tasting_note)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
           .bind(
             vintageId,
             product.id,
@@ -225,6 +275,7 @@ export async function POST(request: Request) {
               ? candidateReasons || "Kildebelagt intervall fra den bekreftede etikettanalysen."
               : isManual ? "Perioden er satt av et medlem i vinskapet." : estimate.explanation,
             isManual && !usesCandidateWindow ? 1 : 0,
+            screwCap,
             JSON.stringify(foodPairings),
             servingStyle,
             servingAdvice,
@@ -279,6 +330,7 @@ export async function POST(request: Request) {
             JSON.stringify({
               name, producer, wineType, country, region, grapes, vintage,
               drinkStart: month(body.drinkStart), drinkEnd: month(body.drinkEnd),
+              screwCap: screwCap == null ? null : Boolean(screwCap),
               foodPairings, servingStyle, servingAdvice, aromas, flavors, tastingNote,
             }),
             body.candidateEdited ? 1 : 0,
@@ -488,6 +540,29 @@ export async function POST(request: Request) {
       return Response.json({ ok: true, assigned: !assigned });
     }
 
+    if (action === "updateWineImage") {
+      const vintageId = required(body.vintageId, "Vin", 80);
+      const wine = await database.prepare(`SELECT p.id AS productId, p.image_url AS imageUrl
+        FROM wine_vintages v JOIN wine_products p ON p.id = v.product_id
+        WHERE v.id = ? AND p.cellar_id = ? LIMIT 1`)
+        .bind(vintageId, cellarId)
+        .first<{ productId: string; imageUrl: string | null }>();
+      if (!wine) fail("Vinen finnes ikke.", 404);
+
+      const imageId = text(body.imageId, 80);
+      const nextImageUrl = imageId
+        ? await ownedFrontImageUrl(database, imageId, cellarId, user.userId)
+        : null;
+      await database.prepare(`UPDATE wine_products SET image_url = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND cellar_id = ?`)
+        .bind(nextImageUrl, wine.productId, cellarId)
+        .run();
+      if (wine.imageUrl !== nextImageUrl) {
+        await deleteUnreferencedLabelImage(database, wine.imageUrl);
+      }
+      return Response.json({ ok: true, imageUrl: nextImageUrl });
+    }
+
     if (action === "updateWine") {
       const vintageId = required(body.vintageId, "Vin", 80);
       const wine = await database.prepare(`SELECT p.id AS productId FROM wine_vintages v
@@ -514,7 +589,7 @@ export async function POST(request: Request) {
             cellarId,
           ),
         database.prepare(`UPDATE wine_vintages SET drink_start = ?, drink_end = ?, drink_source = ?,
-          drink_confidence = ?, drink_explanation = ?, drink_window_manual = ?, updated_at = CURRENT_TIMESTAMP
+          drink_confidence = ?, drink_explanation = ?, drink_window_manual = ?, screw_cap = ?, updated_at = CURRENT_TIMESTAMP
           WHERE id = ?`)
           .bind(
             start,
@@ -523,6 +598,7 @@ export async function POST(request: Request) {
             start && end ? "high" : "low",
             start && end ? "Perioden er satt av et medlem i vinskapet." : "Det finnes ikke nok informasjon til å beregne en periode.",
             start && end ? 1 : 0,
+            screwCapValue(body.screwCap),
             vintageId,
           ),
       ]);

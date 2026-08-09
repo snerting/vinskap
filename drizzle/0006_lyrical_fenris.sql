@@ -1,0 +1,1 @@
+ALTER TABLE `wine_vintages` ADD `screw_cap` integer;
