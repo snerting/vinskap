@@ -156,6 +156,8 @@ const wineTypeCopy: Record<string, string> = {
   other: "Annen vin",
 };
 
+const ratingCopy = ["", "Ikke min stil", "Helt grei", "God", "Veldig god", "En favoritt"];
+
 function screwCapChoice(value: boolean | null): ScrewCapChoice {
   return value == null ? "unknown" : value ? "yes" : "no";
 }
@@ -318,6 +320,7 @@ export default function VinskapetApp() {
     return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   });
   const [detailWine, setDetailWine] = useState<Wine | null>(null);
+  const [detailConsumption, setDetailConsumption] = useState<Consumption | null>(null);
   const [ratingItem, setRatingItem] = useState<Consumption | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [newCellarOpen, setNewCellarOpen] = useState(false);
@@ -358,6 +361,7 @@ export default function VinskapetApp() {
     if (!cellarId || cellarId === data?.cellar?.id) return;
     const cellarName = data?.cellars.find((cellar) => cellar.id === cellarId)?.name;
     setDetailWine(null);
+    setDetailConsumption(null);
     setRatingItem(null);
     setScannerOpen(false);
     await load(true, cellarId);
@@ -446,6 +450,7 @@ export default function VinskapetApp() {
       };
       setScannerOpen(false);
       setDetailWine(null);
+      setDetailConsumption(null);
       setRatingItem(consumed);
       setToast({ message: `${wine.name} er registrert som drukket.`, undoId: result.consumptionId });
       await load(true);
@@ -503,6 +508,25 @@ export default function VinskapetApp() {
   }
 
   const openScanner = () => setScannerOpen(true);
+  const openWine = (wine: Wine) => {
+    setDetailConsumption(null);
+    setDetailWine(wine);
+  };
+  const openConsumption = (item: Consumption) => {
+    const wine = data.wines.find((candidate) => candidate.vintageId === item.vintageId);
+    if (!wine) {
+      setRatingItem(item);
+      return;
+    }
+    setRatingItem(null);
+    setDetailConsumption(item);
+    setDetailWine(wine);
+  };
+  const openRating = (item: Consumption) => {
+    setDetailWine(null);
+    setDetailConsumption(null);
+    setRatingItem(item);
+  };
   const navItems: Array<{ id: Tab; label: string; icon: ReactNode }> = [
     { id: "home", label: "Hjem", icon: <Home aria-hidden="true" /> },
     { id: "wines", label: "Viner", icon: <WineIcon aria-hidden="true" /> },
@@ -556,15 +580,15 @@ export default function VinskapetApp() {
         </header>
 
         <main id="main-content" className="main-content">
-          {tab === "home" && <HomeScreen data={data} onScan={openScanner} onOpen={setDetailWine} onDrink={drinkWine} />}
+          {tab === "home" && <HomeScreen data={data} onScan={openScanner} onOpen={openWine} onDrink={drinkWine} />}
           {tab === "wines" && (
             <InventoryScreen
               data={data}
               inventoryTab={inventoryTab}
               setInventoryTab={setInventoryTab}
-              onOpen={setDetailWine}
+              onOpen={openWine}
+              onOpenConsumed={openConsumption}
               onDrink={drinkWine}
-              onRate={setRatingItem}
               onScan={openScanner}
             />
           )}
@@ -604,8 +628,10 @@ export default function VinskapetApp() {
           tags={data.tags}
           action={action}
           refresh={load}
-          onClose={() => setDetailWine(null)}
+          consumption={detailConsumption ? data.consumed.find((item) => item.id === detailConsumption.id) ?? detailConsumption : null}
+          onClose={() => { setDetailWine(null); setDetailConsumption(null); }}
           onDrink={drinkWine}
+          onRate={openRating}
         />
       )}
       {ratingItem && <RatingDialog item={ratingItem} action={action} refresh={load} onClose={() => setRatingItem(null)} />}
@@ -630,7 +656,7 @@ export default function VinskapetApp() {
           onClose={() => setScannerOpen(false)}
           onOpenWine={(vintageId) => {
             const wine = data.wines.find((item) => item.vintageId === vintageId);
-            if (wine) { setScannerOpen(false); setDetailWine(wine); }
+            if (wine) { setScannerOpen(false); openWine(wine); }
           }}
           onDrink={async (vintageId) => {
             const wine = data.wines.find((item) => item.vintageId === vintageId);
@@ -798,9 +824,9 @@ function HomeScreen({ data, onScan, onOpen, onDrink }: { data: AppData; onScan: 
   );
 }
 
-function InventoryScreen({ data, inventoryTab, setInventoryTab, onOpen, onDrink, onRate, onScan }: {
+function InventoryScreen({ data, inventoryTab, setInventoryTab, onOpen, onOpenConsumed, onDrink, onScan }: {
   data: AppData; inventoryTab: InventoryTab; setInventoryTab: (tab: InventoryTab) => void; onOpen: (wine: Wine) => void;
-  onDrink: (wine: Wine) => void; onRate: (item: Consumption) => void; onScan: () => void;
+  onOpenConsumed: (item: Consumption) => void; onDrink: (wine: Wine) => void; onScan: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
@@ -878,7 +904,7 @@ function InventoryScreen({ data, inventoryTab, setInventoryTab, onOpen, onDrink,
         <>
           <div className="history-hint"><Info aria-hidden="true" /><span><b>{consumed.filter((item) => !item.rating).length} uvurderte viner</b><small>Legg til en vurdering når det passer.</small></span></div>
           {consumed.length ? <div className="history-list">{consumed.map((item) => (
-            <button className="history-card" key={item.id} onClick={() => onRate(item)}>
+            <button className="history-card" key={item.id} onClick={() => onOpenConsumed(item)} aria-label={`Se detaljer og vurdering for ${item.name} ${item.vintage}`}>
               <WineArtwork wine={{ ...item, name: item.name }} size="small" />
               <span className="history-card__copy"><small>{displayDate(item.consumedAt)} · {item.consumedBy}</small><b>{item.name}</b><span>{item.vintage} · {item.producer || wineTypeCopy[item.wineType]}</span></span>
               <span className="history-rating">{item.rating ? <>{Array.from({ length: 5 }, (_, index) => <Star key={index} className={index < item.rating! ? "filled" : ""} />)}</> : <em>Vurder</em>}</span>
@@ -1020,7 +1046,7 @@ function TagManager({ tags, action, refresh }: { tags: Tag[]; action: <T>(payloa
   );
 }
 
-function WineDetail({ wine, cellarId, tags, action, refresh, onClose, onDrink }: { wine: Wine; cellarId: string; tags: Tag[]; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void>; onClose: () => void; onDrink: (wine: Wine) => void }) {
+function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClose, onDrink, onRate }: { wine: Wine; cellarId: string; tags: Tag[]; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void>; consumption?: Consumption | null; onClose: () => void; onDrink: (wine: Wine) => void; onRate: (item: Consumption) => void }) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [imageBusy, setImageBusy] = useState(false);
@@ -1188,6 +1214,7 @@ function WineDetail({ wine, cellarId, tags, action, refresh, onClose, onDrink }:
       </section>
       {editing ? <form className="edit-form" onSubmit={save}><div className="form-grid"><label>Navn<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required /></label><label>Produsent<input value={form.producer} onChange={(event) => setForm({ ...form, producer: event.target.value })} /></label><label>Vintype<select value={form.wineType} onChange={(event) => setForm({ ...form, wineType: event.target.value })}>{Object.entries(wineTypeCopy).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Lukking<select value={form.screwCap} onChange={(event) => setForm({ ...form, screwCap: event.target.value as ScrewCapChoice })}><option value="unknown">Ikke oppgitt</option><option value="yes">Skrukork</option><option value="no">Ikke skrukork</option></select></label><label>Land<input value={form.country} onChange={(event) => setForm({ ...form, country: event.target.value })} /></label><label>Region<input value={form.region} onChange={(event) => setForm({ ...form, region: event.target.value })} /></label><label>Druer<input value={form.grapes} onChange={(event) => setForm({ ...form, grapes: event.target.value })} /></label><label>Drikk fra<input type="month" value={form.drinkStart} onChange={(event) => setForm({ ...form, drinkStart: event.target.value })} /></label><label>Drikk til<input type="month" value={form.drinkEnd} onChange={(event) => setForm({ ...form, drinkEnd: event.target.value })} /></label></div><div className="button-row"><button type="button" className="secondary-button" onClick={() => setEditing(false)}>Avbryt</button><button className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Check />} Lagre endringer</button></div></form> : <>
         <div className="detail-facts"><div><CalendarRange /><span><small>Anbefalt periode</small><b>{drinkWindow(wine)}</b></span></div><div><MapPin /><span><small>Opprinnelse</small><b>{[wine.region, wine.country].filter(Boolean).join(", ") || "Ikke oppgitt"}</b></span></div><div><Grape /><span><small>Druer</small><b>{wine.grapes.join(", ") || "Ikke oppgitt"}</b></span></div></div>
+        {consumption && <ConsumptionReview item={consumption} onRate={() => onRate(consumption)} />}
         {hasWineProfile && <section className="detail-section wine-profile-section" aria-labelledby="wine-profile-heading">
           <div className="section-heading"><div><span className="eyebrow">Smaksprofil og servering</span><h3 id="wine-profile-heading">Hva vinen passer til</h3></div></div>
           <div className={`serving-style serving-style--${wine.servingStyle}`}><Utensils aria-hidden="true" /><span><b>{servingStyle.label}</b><small>{wine.servingAdvice || servingStyle.description}</small></span></div>
@@ -1258,6 +1285,29 @@ function WineDetail({ wine, cellarId, tags, action, refresh, onClose, onDrink }:
   );
 }
 
+function ConsumptionReview({ item, onRate }: { item: Consumption; onRate: () => void }) {
+  const headingId = `consumption-review-${item.id}`;
+  return (
+    <section className="detail-section consumption-review" aria-labelledby={headingId}>
+      <div className="consumption-review__heading">
+        <div><span className="eyebrow">Drukket {displayDate(item.consumedAt)}</span><h3 id={headingId}>Vurdering</h3><small>Registrert av {item.consumedBy}</small></div>
+        <button className="secondary-button secondary-button--compact" type="button" onClick={onRate}><Pencil aria-hidden="true" /> {item.rating ? "Rediger" : "Legg til"}</button>
+      </div>
+      <div className="consumption-review__score">
+        <span className="consumption-review__stars" aria-label={item.rating ? `${item.rating} av 5 stjerner` : "Ikke vurdert"}>
+          {Array.from({ length: 5 }, (_, index) => <Star key={index} className={item.rating && index < item.rating ? "filled" : ""} aria-hidden="true" />)}
+        </span>
+        <b>{item.rating ? `${item.rating} av 5 · ${ratingCopy[item.rating]}` : "Ikke vurdert ennå"}</b>
+      </div>
+      {item.note && <div className="consumption-review__note"><b>Notat</b><p>{item.note}</p></div>}
+      {(item.foodTags.length > 0 || item.occasionTags.length > 0) && <div className="consumption-review__meta">
+        {item.foodTags.length > 0 && <div><Utensils aria-hidden="true" /><span><small>Mat</small><b>{item.foodTags.join(", ")}</b></span></div>}
+        {item.occasionTags.length > 0 && <div><PartyPopper aria-hidden="true" /><span><small>Anledning</small><b>{item.occasionTags.join(", ")}</b></span></div>}
+      </div>}
+    </section>
+  );
+}
+
 function RatingDialog({ item, action, refresh, onClose }: { item: Consumption; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void>; onClose: () => void }) {
   const [rating, setRating] = useState<number | null>(item.rating);
   const [note, setNote] = useState(item.note ?? "");
@@ -1274,7 +1324,7 @@ function RatingDialog({ item, action, refresh, onClose }: { item: Consumption; a
     <Modal title={item.rating ? "Rediger vurdering" : "Hvordan var vinen?"} onClose={onClose} className="rating-modal">
       <form onSubmit={save}>
         <div className="rating-wine"><WineArtwork wine={item} /><span><small>{item.vintage}</small><b>{item.name}</b><em>Flasken er registrert som drukket</em></span></div>
-        <fieldset className="star-field"><legend>Vurdering</legend><div>{[1, 2, 3, 4, 5].map((value) => <button type="button" key={value} onClick={() => setRating(value)} aria-label={`${value} stjerner`} aria-pressed={rating === value}><Star className={rating && value <= rating ? "filled" : ""} /></button>)}</div><small>{rating ? ["", "Ikke min stil", "Helt grei", "God", "Veldig god", "En favoritt"][rating] : "Valgfritt"}</small></fieldset>
+        <fieldset className="star-field"><legend>Vurdering</legend><div>{[1, 2, 3, 4, 5].map((value) => <button type="button" key={value} onClick={() => setRating(value)} aria-label={`${value} stjerner`} aria-pressed={rating === value}><Star className={rating && value <= rating ? "filled" : ""} /></button>)}</div><small>{rating ? ratingCopy[rating] : "Valgfritt"}</small></fieldset>
         <label>Dato<input type="date" value={date} onChange={(event) => setDate(event.target.value)} /></label>
         <label>Notat<textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="Hva la du merke til?" rows={3} /></label>
         <div className="form-grid"><label><span><Utensils /> Mat</span><input value={food} onChange={(event) => setFood(event.target.value)} placeholder="Torsk, pasta" /></label><label><span><PartyPopper /> Anledning</span><input value={occasion} onChange={(event) => setOccasion(event.target.value)} placeholder="Middag, kos" /></label></div>
