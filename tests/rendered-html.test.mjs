@@ -35,3 +35,13 @@ test("ships an installable Norwegian PWA manifest", async () => {
   assert.equal(manifest.display, "standalone");
   assert.ok(manifest.icons.some((icon) => icon.sizes === "512x512" && icon.purpose.includes("maskable")));
 });
+
+test("places the install card above the account card in Profile", async () => {
+  const source = await readFile(new URL("../app/VinskapetApp.tsx", import.meta.url), "utf8");
+  const installCard = source.indexOf('className="profile-card install-card"');
+  const accountCard = source.indexOf('className="profile-card account-card"');
+
+  assert.notEqual(installCard, -1, "expected the Profile install card");
+  assert.notEqual(accountCard, -1, "expected the Profile account card");
+  assert.ok(installCard < accountCard, "expected the install card directly before the account card");
+});
