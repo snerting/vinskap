@@ -274,17 +274,20 @@ test("wine accounting totals and monthly values use purchase and consumption dat
       ('available-priced','c1','v1','available','u1','2026-08-01','2026-06-10',30000,NULL,NULL,NULL,NULL,NULL,NULL),
       ('available-unpriced','c1','v1','available','u1','2026-08-01','2026-07-10',0,NULL,NULL,NULL,NULL,NULL,NULL),
       ('consumed','c1','v1','consumed','u1','2026-05-01','2026-05-01',25000,'u1','2026-08-01','consume-1',NULL,NULL,NULL),
+      ('consumed-unpriced','c1','v1','consumed','u1','2026-05-01','2026-05-15',0,'u1','2026-08-01','consume-2',NULL,NULL,NULL),
       ('removed','c1','v1','removed','u1','2026-04-01','2026-04-01',15000,NULL,NULL,NULL,'u1','2026-07-12','given_away'),
       ('other-cellar','c2','v2','available','u2','2026-08-01','2026-08-01',90000,NULL,NULL,NULL,NULL,NULL,NULL)`);
   db.run(`INSERT INTO consumptions (id,cellar_id,bottle_id,user_id,consumed_at)
-    VALUES ('consume-1','c1','consumed','u1','2026-06-20')`);
+    VALUES ('consume-1','c1','consumed','u1','2026-06-20'),
+           ('consume-2','c1','consumed-unpriced','u1','2026-07-20')`);
 
   const summary = db.exec(`SELECT
       SUM(CASE WHEN status = 'available' THEN price_nok_ore ELSE 0 END),
       SUM(CASE WHEN status = 'consumed' THEN price_nok_ore ELSE 0 END),
-      SUM(CASE WHEN status = 'available' AND price_nok_ore = 0 THEN 1 ELSE 0 END)
+      SUM(CASE WHEN status = 'available' AND price_nok_ore = 0 THEN 1 ELSE 0 END),
+      SUM(CASE WHEN status = 'consumed' AND price_nok_ore = 0 THEN 1 ELSE 0 END)
     FROM bottles WHERE cellar_id = 'c1'`)[0].values[0];
-  assert.deepEqual(summary, [30000, 25000, 1]);
+  assert.deepEqual(summary, [30000, 25000, 1, 1]);
 
   const monthly = db.exec(`SELECT kind, month, SUM(valueNokOre) FROM (
       SELECT 'added' AS kind, substr(purchase_date, 1, 7) AS month, price_nok_ore AS valueNokOre
@@ -302,8 +305,23 @@ test("wine accounting totals and monthly values use purchase and consumption dat
     ["added", "2026-06", 30000],
     ["consumed", "2026-06", 25000],
     ["added", "2026-07", 0],
+    ["consumed", "2026-07", 0],
     ["removed", "2026-07", 15000],
   ]);
+
+  const unpriced = db.exec(`SELECT b.id, b.status, b.purchase_date, COALESCE(c.consumed_at, b.consumed_at)
+    FROM bottles b LEFT JOIN consumptions c ON c.bottle_id = b.id
+    WHERE b.cellar_id = 'c1' AND b.price_nok_ore = 0 AND b.status IN ('available', 'consumed')
+    ORDER BY b.id`)[0].values;
+  assert.deepEqual(unpriced, [
+    ["available-unpriced", "available", "2026-07-10", null],
+    ["consumed-unpriced", "consumed", "2026-05-15", "2026-07-20"],
+  ]);
+
+  db.run(`UPDATE bottles SET price_nok_ore = 19900
+    WHERE id = 'available-unpriced' AND cellar_id = 'c1' AND status IN ('available', 'consumed')`);
+  assert.equal(db.exec("SELECT price_nok_ore FROM bottles WHERE id = 'available-unpriced'")[0].values[0][0], 19900);
+  assert.equal(db.exec("SELECT price_nok_ore FROM bottles WHERE id = 'other-cellar'")[0].values[0][0], 90000);
   db.close();
 });
 

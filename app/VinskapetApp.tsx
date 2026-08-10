@@ -86,6 +86,18 @@ type Cellar = { id: string; name: string; createdBy: string; membershipRole: str
 type Member = { id: string; email: string; displayName: string; joinedAt: string };
 type Tag = { id: string; name: string; color: string; wineCount: number };
 type AvailableBottle = { purchaseDate: string; priceNokOre: number; addedAt: string; addedBy: string };
+type UnpricedBottle = {
+  bottleId: string;
+  status: "available" | "consumed";
+  purchaseDate: string;
+  consumedAt: string | null;
+  vintageId: string;
+  vintage: string;
+  name: string;
+  producer: string | null;
+  wineType: string;
+  imageUrl: string | null;
+};
 
 type Wine = {
   vintageId: string;
@@ -161,6 +173,7 @@ type AppData = {
     inventoryUnpricedCount: number;
     consumedUnpricedCount: number;
     monthly: AccountingMonth[];
+    unpricedBottles: UnpricedBottle[];
   };
   syncedAt?: string;
 };
@@ -1083,8 +1096,47 @@ function AccountingChart({ points }: { points: AccountingPoint[] }) {
   );
 }
 
-function WineAccounting({ data }: { data: AppData }) {
+function UnpricedBottleRow({ bottle, action, refresh }: { bottle: UnpricedBottle; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void> }) {
+  const [price, setPrice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!price.trim()) return;
+    setBusy(true); setError(null);
+    try {
+      await action({ action: "updateBottlePrice", bottleId: bottle.bottleId, purchasePrice: price });
+      await refresh(true);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Prisen kunne ikke lagres.");
+    } finally { setBusy(false); }
+  };
+  return (
+    <article className="unpriced-bottle-row">
+      <WineArtwork wine={bottle} size="small" />
+      <div className="unpriced-bottle-copy"><span className="eyebrow">{bottle.status === "available" ? "På lager" : `Drukket ${displayDate(bottle.consumedAt)}`}</span><b>{bottle.name}</b><small>{bottle.vintage} · {bottle.producer || "Produsent ikke oppgitt"}</small><em>Kjøpt {displayDate(bottle.purchaseDate)}</em></div>
+      <form onSubmit={save}>
+        <label htmlFor={`unpriced-${bottle.bottleId}`}>Kjøpspris</label>
+        <div className="unpriced-price-control"><span className="price-input"><input id={`unpriced-${bottle.bottleId}`} inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} placeholder="0,00" aria-describedby={error ? `unpriced-error-${bottle.bottleId}` : undefined} /><span>kr</span></span><button className="primary-button" disabled={busy || !price.trim()}>{busy ? <LoaderCircle className="spin" /> : <Check />} Lagre</button></div>
+        {error && <p className="purchase-fields__error" id={`unpriced-error-${bottle.bottleId}`} role="alert">{error}</p>}
+      </form>
+    </article>
+  );
+}
+
+function UnpricedBottlesDialog({ bottles, action, refresh, onClose }: { bottles: UnpricedBottle[]; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void>; onClose: () => void }) {
+  return (
+    <Modal title="Flasker uten pris" onClose={onClose} className="unpriced-bottles-modal">
+      <div className="unpriced-bottles-content">
+        {bottles.length ? <><header><span className="eyebrow">Oppdater vinregnskapet</span><h3>Legg inn det du betalte</h3><p>Både flasker på lager og drukne flasker vises her. Når en pris lagres, oppdateres verdiene og grafen automatisk.</p></header><div className="unpriced-bottle-list">{bottles.map((bottle) => <UnpricedBottleRow bottle={bottle} action={action} refresh={refresh} key={bottle.bottleId} />)}</div></> : <div className="unpriced-complete"><CircleCheck aria-hidden="true" /><h3>Alle flaskene har pris</h3><p>Vinregnskapet er oppdatert.</p><button className="primary-button" type="button" onClick={onClose}>Ferdig</button></div>}
+      </div>
+    </Modal>
+  );
+}
+
+function WineAccounting({ data, action, refresh }: { data: AppData; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void> }) {
   const [period, setPeriod] = useState<AccountingPeriod>("all");
+  const [showUnpriced, setShowUnpriced] = useState(false);
   const allPoints = useMemo(() => buildAccountingTimeline(data.accounting.monthly), [data.accounting.monthly]);
   const points = useMemo(() => filterAccountingTimeline(allPoints, period), [allPoints, period]);
   const consumedValue = points.reduce((total, point) => total + point.consumedValueNokOre, 0);
@@ -1103,7 +1155,8 @@ function WineAccounting({ data }: { data: AppData }) {
       </div>
       <div className="accounting-chart-heading"><div><b>Beløp per måned</b><small>Lagerverdi ved månedsslutt og drukket verdi i måneden</small></div><div className="accounting-legend" aria-label="Forklaring"><span><i className="inventory" /> På lager</span><span><i className="consumed" /> Drukket</span></div></div>
       <AccountingChart points={points} />
-      {unpricedCount > 0 && <p className="accounting-note"><Info aria-hidden="true" /> {unpricedCount} {unpricedCount === 1 ? "flaske mangler" : "flasker mangler"} registrert pris og er derfor ikke med i beløpene.</p>}
+      {unpricedCount > 0 && <div className="accounting-note"><Info aria-hidden="true" /><span><b>{unpricedCount} {unpricedCount === 1 ? "flaske mangler" : "flasker mangler"} pris</b><small>Disse er ikke med i beløpene ennå.</small></span><button className="secondary-button secondary-button--compact" type="button" onClick={() => setShowUnpriced(true)}>Finn flaskene</button></div>}
+      {showUnpriced && <UnpricedBottlesDialog bottles={data.accounting.unpricedBottles} action={action} refresh={refresh} onClose={() => setShowUnpriced(false)} />}
     </section>
   );
 }
@@ -1126,7 +1179,7 @@ function ProfileScreen({ data, action, refresh, theme, setTheme, canInstall, onI
       <header className="page-heading"><div><span className="eyebrow">Konto og innstillinger</span><h1>Profil</h1><p>Her kan du bytte vinskap, invitere andre og rydde i merkelappene.</p></div></header>
       <div className="profile-grid">
         <section className="profile-card account-card"><span className="large-avatar">{data.user.displayName.slice(0, 1).toUpperCase()}</span><div><span className="eyebrow">Din konto</span><h2>{data.user.displayName}</h2><p>{data.user.email}</p>{data.user.isDemo && <span className="demo-badge">Prøvevinskap</span>}</div><a className="secondary-button" href="/signout-with-chatgpt?return_to=%2F">Logg ut</a></section>
-        <WineAccounting data={data} />
+        <WineAccounting data={data} action={action} refresh={refresh} />
         {canInstall && <section className="profile-card install-card"><div className="card-title"><span><Download /></span><div><span className="eyebrow">På denne enheten</span><h2>Bruk Vinskapet som app</h2></div></div><p>Åpne Vinskapet direkte fra startskjermen og få en mer app-lignende opplevelse.</p><button className="primary-button" type="button" onClick={() => void onInstall()}><Download /> Installer app</button></section>}
         <section className="profile-card cellars-card">
           <div className="card-title"><span><WineIcon /></span><div><span className="eyebrow">Dine vinskap</span><h2>Velg eller opprett vinskap</h2></div></div>

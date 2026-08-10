@@ -72,11 +72,12 @@ export async function GET(request: Request) {
           inventoryUnpricedCount: 0,
           consumedUnpricedCount: 0,
           monthly: [],
+          unpricedBottles: [],
         },
       });
     }
 
-    const [membersResult, winesResult, consumedResult, tagsResult, statsResult, availableBottlesResult, accountingResult] = await database.batch([
+    const [membersResult, winesResult, consumedResult, tagsResult, statsResult, availableBottlesResult, accountingResult, unpricedBottlesResult] = await database.batch([
       database.prepare(`SELECT u.id, u.email, u.display_name AS displayName, m.joined_at AS joinedAt
         FROM memberships m JOIN users u ON u.id = m.user_id
         WHERE m.cellar_id = ? ORDER BY m.joined_at ASC`).bind(cellar.id),
@@ -153,6 +154,20 @@ export async function GET(request: Request) {
           FROM bottles WHERE cellar_id = ? AND status = 'removed' AND removed_at IS NOT NULL
         ) WHERE month IS NOT NULL AND month <> '' GROUP BY kind, month ORDER BY month ASC, kind ASC`)
         .bind(cellar.id, cellar.id, cellar.id),
+      database.prepare(`SELECT
+          b.id AS bottleId, b.status, b.purchase_date AS purchaseDate,
+          COALESCE(c.consumed_at, b.consumed_at) AS consumedAt,
+          v.id AS vintageId, v.vintage_label AS vintage,
+          p.name, p.producer, p.wine_type AS wineType, p.image_url AS imageUrl
+        FROM bottles b
+        JOIN wine_vintages v ON v.id = b.vintage_id
+        JOIN wine_products p ON p.id = v.product_id
+        LEFT JOIN consumptions c ON c.bottle_id = b.id
+        WHERE b.cellar_id = ? AND p.cellar_id = ? AND b.price_nok_ore = 0
+          AND b.status IN ('available', 'consumed')
+        ORDER BY CASE b.status WHEN 'available' THEN 0 ELSE 1 END,
+          COALESCE(c.consumed_at, b.purchase_date) DESC, p.name COLLATE NOCASE ASC`)
+        .bind(cellar.id, cellar.id),
     ]);
 
     const availableBottlesByVintage = groupAvailableBottles(
@@ -217,6 +232,7 @@ export async function GET(request: Request) {
         inventoryUnpricedCount: Number(statsRow.inventoryUnpricedCount ?? 0),
         consumedUnpricedCount: Number(statsRow.consumedUnpricedCount ?? 0),
         monthly: [...accountingByMonth.values()],
+        unpricedBottles: list(unpricedBottlesResult as D1Result<Record<string, unknown>>),
       },
       syncedAt: new Date().toISOString(),
     });

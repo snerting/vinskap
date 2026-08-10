@@ -318,8 +318,31 @@ select { appearance: none; padding-right: 36px; }
 .accounting-chart-empty { display: grid; min-height: 210px; place-items: center; align-content: center; gap: 7px; margin-top: 10px; padding: 24px; border: 1px dashed var(--line); border-radius: 16px; background: var(--paper); text-align: center; }
 .accounting-chart-empty > svg { width: 30px; color: var(--wine); }
 .accounting-chart-empty p { max-width: 360px; margin: 0; font-size: .78rem; }
-.accounting-note { display: flex; align-items: flex-start; gap: 7px; margin: 12px 0 0; padding: 10px 11px; border-radius: 11px; background: var(--gold-soft); color: var(--muted); font-size: .75rem; line-height: 1.45; }
-.accounting-note svg { width: 16px; height: 16px; margin-top: 1px; color: var(--gold); }
+.accounting-note { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px 10px; margin: 12px 0 0; padding: 11px; border-radius: 13px; background: var(--gold-soft); color: var(--muted); font-size: .75rem; line-height: 1.45; }
+.accounting-note > svg { width: 18px; height: 18px; color: var(--gold); }
+.accounting-note > span { display: grid; gap: 1px; }
+.accounting-note b { color: var(--ink); }
+.accounting-note small { color: var(--muted); }
+.accounting-note button { grid-column: 1 / -1; width: 100%; background: var(--surface); }
+.unpriced-bottles-modal { width: min(100%, 760px); }
+.unpriced-bottles-content { padding: 20px; }
+.unpriced-bottles-content > header { margin-bottom: 18px; }
+.unpriced-bottles-content > header h3 { margin: 5px 0 7px; font-family: Georgia, serif; font-size: 1.55rem; font-weight: 500; }
+.unpriced-bottles-content > header p { margin: 0; font-size: .85rem; }
+.unpriced-bottle-list { display: grid; gap: 10px; }
+.unpriced-bottle-row { display: grid; min-width: 0; grid-template-columns: 54px minmax(0, 1fr); gap: 11px; padding: 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); }
+.unpriced-bottle-row .wine-art { width: 54px; height: 76px; }
+.unpriced-bottle-copy { display: grid; min-width: 0; align-content: start; gap: 2px; }
+.unpriced-bottle-copy b, .unpriced-bottle-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.unpriced-bottle-copy small, .unpriced-bottle-copy em { color: var(--muted); font-size: .72rem; font-style: normal; }
+.unpriced-bottle-row form { display: grid; grid-column: 1 / -1; gap: 7px; }
+.unpriced-bottle-row form > label { font-size: .74rem; }
+.unpriced-price-control { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.unpriced-price-control .primary-button { min-height: 48px; }
+.unpriced-complete { display: grid; place-items: center; padding: 40px 20px; text-align: center; }
+.unpriced-complete > svg { width: 48px; height: 48px; margin-bottom: 14px; padding: 10px; border-radius: 16px; background: var(--sage-soft); color: var(--sage); }
+.unpriced-complete h3 { margin-bottom: 5px; font-family: Georgia, serif; font-size: 1.4rem; font-weight: 500; }
+.unpriced-complete p { margin-bottom: 17px; }
 .member-list { display: grid; gap: 8px; }
 .member-list > div { display: grid; grid-template-columns: 38px 1fr auto; align-items: center; gap: 10px; padding: 9px; border-radius: 13px; background: var(--paper); }
 .member-list > div > span:not(.avatar) { display: grid; gap: 2px; }
@@ -648,6 +671,10 @@ select { appearance: none; padding-right: 36px; }
   .accounting-heading .card-title { margin-bottom: 0; }
   .accounting-period { grid-template-columns: auto minmax(0, 1fr); }
   .accounting-chart-heading { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+  .accounting-note { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .accounting-note button { grid-column: auto; width: auto; }
+  .unpriced-bottle-row { grid-template-columns: 54px minmax(0, 1fr) minmax(245px, .85fr); align-items: center; }
+  .unpriced-bottle-row form { grid-column: auto; }
   .invite-card form { grid-template-columns: 1fr auto; align-items: end; }
   .invite-link { grid-template-columns: auto 1fr auto; }
   .invite-link button { grid-column: auto; }

@@ -156,6 +156,20 @@ export async function POST(request: Request) {
       return Response.json({ ok: true, token, expiresAt }, { status: 201 });
     }
 
+    if (action === "updateBottlePrice") {
+      const bottleId = required(body.bottleId, "Flaske", 80);
+      const purchasePriceOre = parsePurchasePriceOre(body.purchasePrice);
+      if (purchasePriceOre === null) {
+        fail("Pris må være et positivt beløp med maks 5 siffer og 2 desimaler.");
+      }
+      const result = await database.prepare(`UPDATE bottles SET price_nok_ore = ?
+        WHERE id = ? AND cellar_id = ? AND status IN ('available', 'consumed')`)
+        .bind(purchasePriceOre, bottleId, cellarId)
+        .run();
+      if (Number(result.meta?.changes ?? 0) !== 1) fail("Flasken finnes ikke eller kan ikke oppdateres.", 404);
+      return Response.json({ ok: true, bottleId, priceNokOre: purchasePriceOre });
+    }
+
     if (action === "addWine") {
       const rawBarcode = text(body.barcode, 40);
       const barcode = rawBarcode ? normalizeBarcode(rawBarcode) : `MANUAL-${crypto.randomUUID()}`;
