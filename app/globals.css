@@ -396,6 +396,30 @@ select { appearance: none; padding-right: 36px; }
 .modal-header { position: sticky; z-index: 5; top: 0; display: flex; min-height: 66px; align-items: center; justify-content: space-between; padding: 10px 14px 10px 20px; border-bottom: 1px solid rgba(228,220,213,.8); background: rgba(255,253,249,.94); backdrop-filter: blur(12px); }
 .modal-header h2 { overflow: hidden; margin: 0; font-family: Georgia, serif; font-size: 1.14rem; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .button-row { display: flex; align-items: center; gap: 9px; }
+.drink-bottle-modal { width: min(100%, 620px); }
+.drink-bottle-dialog { display: grid; gap: 20px; padding: 20px; }
+.drink-wine-summary { display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); }
+.drink-wine-summary > span { display: grid; min-width: 0; gap: 3px; }
+.drink-wine-summary small, .drink-wine-summary em { overflow: hidden; color: var(--muted); font-size: .74rem; font-style: normal; text-overflow: ellipsis; white-space: nowrap; }
+.drink-wine-summary b { overflow: hidden; font-family: Georgia, serif; font-size: 1.06rem; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.drink-confirmation { display: grid; gap: 15px; }
+.drink-confirmation__intro h3 { margin: 5px 0 7px; font-family: Georgia, serif; font-size: 1.45rem; font-weight: 500; }
+.drink-confirmation__intro p { margin: 0; color: var(--muted); font-size: .86rem; line-height: 1.45; }
+.bottle-choice-list { display: grid; gap: 9px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.bottle-choice-list legend { margin-bottom: 8px; color: var(--ink); font-size: .78rem; font-weight: 800; }
+.bottle-choice-card { position: relative; display: grid; min-width: 0; grid-template-columns: 22px minmax(0, 1fr); align-items: center; gap: 11px; padding: 13px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); cursor: pointer; transition: border-color .16s ease, background .16s ease, box-shadow .16s ease; }
+.bottle-choice-card:hover { border-color: #c8a2b1; }
+.bottle-choice-card.selected { border-color: #a55b78; background: var(--wine-soft); box-shadow: inset 0 0 0 1px rgba(110,23,56,.08); }
+.bottle-choice-card > input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.bottle-choice-card__indicator { display: grid; width: 20px; height: 20px; place-items: center; border: 2px solid #b8a8ae; border-radius: 50%; background: var(--surface); }
+.bottle-choice-card.selected .bottle-choice-card__indicator { border: 6px solid var(--wine); }
+.bottle-choice-card > input:focus-visible + .bottle-choice-card__indicator { outline: 3px solid rgba(110,23,56,.22); outline-offset: 3px; }
+.bottle-choice-card__copy { display: grid; min-width: 0; gap: 3px; }
+.bottle-choice-card__copy b { font-size: .86rem; }
+.bottle-choice-card__copy small { overflow: hidden; color: var(--muted); font-size: .72rem; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.bottle-choice-list:disabled .bottle-choice-card { cursor: wait; opacity: .7; }
+.drink-confirmation__note { margin: -2px 0 0; color: var(--muted); font-size: .72rem; line-height: 1.4; }
+.drink-confirmation__actions { justify-content: flex-end; padding-top: 2px; }
 .form-grid { display: grid; gap: 13px; }
 .full-field { grid-column: 1 / -1; }
 .purchase-fields { min-width: 0; grid-column: 1 / -1; margin: 4px 0; padding: 15px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); }

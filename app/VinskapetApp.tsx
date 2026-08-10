@@ -67,6 +67,7 @@ import PurchaseFields, {
   purchaseDetailsError,
   type PurchaseDetails,
 } from "./PurchaseFields";
+import DrinkBottleConfirmation, { type AvailableBottle } from "./DrinkBottleConfirmation";
 import WineScanDialog from "./WineScanDialog";
 
 type Tab = "home" | "wines" | "scan" | "profile";
@@ -84,7 +85,6 @@ type AppUser = { id: string; email: string; displayName: string; isDemo: boolean
 type Cellar = { id: string; name: string; createdBy: string; membershipRole: string; role: string; joinedAt: string };
 type Member = { id: string; email: string; displayName: string; joinedAt: string };
 type Tag = { id: string; name: string; color: string; wineCount: number };
-type AvailableBottle = { bottleId: string; purchaseDate: string; priceNokOre: number; addedAt: string; addedBy: string };
 type UnpricedBottle = {
   bottleId: string;
   status: "available" | "consumed";
@@ -297,15 +297,17 @@ async function parseResponse<T>(response: Response): Promise<T> {
   return payload;
 }
 
-function Modal({ title, onClose, children, className = "" }: { title: string; onClose: () => void; children: ReactNode; className?: string }) {
+function Modal({ title, onClose, children, className = "", closeDisabled = false }: { title: string; onClose: () => void; children: ReactNode; className?: string; closeDisabled?: boolean }) {
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const onCloseRef = useRef(onClose);
+  const closeDisabledRef = useRef(closeDisabled);
 
   useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
+  useEffect(() => { closeDisabledRef.current = closeDisabled; }, [closeDisabled]);
   useEffect(() => {
     const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const frame = window.requestAnimationFrame(() => closeButtonRef.current?.focus());
-    const handleKey = (event: KeyboardEvent) => event.key === "Escape" && onCloseRef.current();
+    const handleKey = (event: KeyboardEvent) => event.key === "Escape" && !closeDisabledRef.current && onCloseRef.current();
     document.addEventListener("keydown", handleKey);
     return () => {
       window.cancelAnimationFrame(frame);
@@ -315,11 +317,11 @@ function Modal({ title, onClose, children, className = "" }: { title: string; on
   }, []);
 
   return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && !closeDisabled && onClose()}>
       <section className={`modal-card ${className}`} role="dialog" aria-modal="true" aria-label={title}>
         <header className="modal-header">
           <h2>{title}</h2>
-          <button ref={closeButtonRef} className="icon-button" type="button" onClick={onClose} aria-label="Lukk">
+          <button ref={closeButtonRef} className="icon-button" type="button" onClick={onClose} aria-label="Lukk" disabled={closeDisabled}>
             <X aria-hidden="true" />
           </button>
         </header>
@@ -334,6 +336,32 @@ function WineArtwork({ wine, size = "medium" }: { wine: Pick<Wine, "name" | "ima
     <div className={`wine-art wine-art--${size} wine-art--${wine.wineType}`}>
       {wine.imageUrl ? <Image src={wine.imageUrl} alt="" width={120} height={180} unoptimized /> : <WineIcon aria-hidden="true" />}
     </div>
+  );
+}
+
+function DrinkBottleDialog({ wine, busy, error, onClose, onConfirm }: {
+  wine: Wine;
+  busy: boolean;
+  error: string | null;
+  onClose: () => void;
+  onConfirm: (bottleId: string) => void;
+}) {
+  return (
+    <Modal title="Bekreft drukket flaske" onClose={onClose} closeDisabled={busy} className="drink-bottle-modal">
+      <div className="drink-bottle-dialog">
+        <div className="drink-wine-summary">
+          <WineArtwork wine={wine} size="small" />
+          <span><small>{wine.vintage}</small><b>{wine.name}</b><em>{wine.producer || "Produsent ikke oppgitt"}</em></span>
+        </div>
+        <DrinkBottleConfirmation
+          bottles={wine.availableBottles}
+          busy={busy}
+          error={error}
+          onCancel={onClose}
+          onConfirm={onConfirm}
+        />
+      </div>
+    </Modal>
   );
 }
 
@@ -393,6 +421,9 @@ export default function VinskapetApp() {
   const [detailWine, setDetailWine] = useState<Wine | null>(null);
   const [detailConsumption, setDetailConsumption] = useState<Consumption | null>(null);
   const [ratingItem, setRatingItem] = useState<Consumption | null>(null);
+  const [drinkTargetVintageId, setDrinkTargetVintageId] = useState<string | null>(null);
+  const [drinkBusy, setDrinkBusy] = useState(false);
+  const [drinkError, setDrinkError] = useState<string | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [newCellarOpen, setNewCellarOpen] = useState(false);
   const [toast, setToast] = useState<{ message: string; undoId?: string } | null>(null);
@@ -436,6 +467,9 @@ export default function VinskapetApp() {
     setDetailWine(null);
     setDetailConsumption(null);
     setRatingItem(null);
+    setDrinkTargetVintageId(null);
+    setDrinkBusy(false);
+    setDrinkError(null);
     setScannerOpen(false);
     await load(true, cellarId);
     if (announce) setToast({ message: cellarName ? `Byttet til ${cellarName}.` : "Vinskapet er åpnet." });
@@ -543,9 +577,14 @@ export default function VinskapetApp() {
     }));
   }, [data?.cellar?.id, offline]);
 
-  const drinkWine = useCallback(async (wine: Wine) => {
+  const requestDrink = useCallback((wine: Wine) => {
+    setDrinkError(null);
+    setDrinkTargetVintageId(wine.vintageId);
+  }, []);
+
+  const drinkWine = useCallback(async (wine: Wine, bottleId: string) => {
     try {
-      const result = await action<{ consumptionId: string; bottleId: string }>({ action: "drinkOne", vintageId: wine.vintageId });
+      const result = await action<{ consumptionId: string; bottleId: string }>({ action: "drinkOne", vintageId: wine.vintageId, bottleId });
       const consumed: Consumption = {
         id: result.consumptionId,
         bottleId: result.bottleId,
@@ -566,17 +605,27 @@ export default function VinskapetApp() {
       setScannerOpen(false);
       setDetailWine(null);
       setDetailConsumption(null);
+      setDrinkTargetVintageId(null);
+      setDrinkError(null);
       setRatingItem(consumed);
       setToast({ message: `${wine.name} er registrert som drukket.`, undoId: result.consumptionId });
       await load(true);
       return { ok: true as const };
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : "Flasken kunne ikke registreres.";
-      setToast({ message });
       await load(true);
       return { ok: false as const, message };
     }
   }, [action, data, load]);
+
+  const confirmDrink = useCallback(async (wine: Wine, bottleId: string) => {
+    if (drinkBusy) return;
+    setDrinkBusy(true);
+    setDrinkError(null);
+    const result = await drinkWine(wine, bottleId);
+    if (!result.ok) setDrinkError(result.message);
+    setDrinkBusy(false);
+  }, [drinkBusy, drinkWine]);
 
   const undo = useCallback(async (consumptionId: string) => {
     try {
@@ -626,6 +675,14 @@ export default function VinskapetApp() {
     return <CreateCellar user={data.user} action={action} onDone={(cellarId) => void load(false, cellarId)} />;
   }
 
+  const drinkTarget = drinkTargetVintageId
+    ? data.wines.find((wine) => wine.vintageId === drinkTargetVintageId) ?? null
+    : null;
+  const closeDrink = () => {
+    if (drinkBusy) return;
+    setDrinkTargetVintageId(null);
+    setDrinkError(null);
+  };
   const openScanner = () => setScannerOpen(true);
   const openWine = (wine: Wine) => {
     setDetailConsumption(null);
@@ -697,7 +754,7 @@ export default function VinskapetApp() {
         </header>
 
         <main id="main-content" className="main-content">
-          {tab === "home" && <HomeScreen data={data} onScan={openScanner} onOpen={openWine} onDrink={drinkWine} />}
+          {tab === "home" && <HomeScreen data={data} onScan={openScanner} onOpen={openWine} onDrink={requestDrink} />}
           {tab === "wines" && (
             <InventoryScreen
               data={data}
@@ -705,7 +762,7 @@ export default function VinskapetApp() {
               setInventoryTab={setInventoryTab}
               onOpen={openWine}
               onOpenConsumed={openConsumption}
-              onDrink={drinkWine}
+              onDrink={requestDrink}
               onScan={openScanner}
             />
           )}
@@ -740,7 +797,7 @@ export default function VinskapetApp() {
         </nav>
       </div>
 
-      {detailWine && !ratingItem && (
+      {detailWine && !ratingItem && !drinkTarget && (
         <WineDetail
           wine={data.wines.find((wine) => wine.vintageId === detailWine.vintageId) ?? detailWine}
           cellarId={data.cellar?.id ?? ""}
@@ -749,8 +806,17 @@ export default function VinskapetApp() {
           refresh={load}
           consumption={detailConsumption ? data.consumed.find((item) => item.id === detailConsumption.id) ?? null : null}
           onClose={() => { setDetailWine(null); setDetailConsumption(null); }}
-          onDrink={drinkWine}
+          onDrink={requestDrink}
           onRate={openRating}
+        />
+      )}
+      {drinkTarget && !ratingItem && (
+        <DrinkBottleDialog
+          wine={drinkTarget}
+          busy={drinkBusy}
+          error={drinkError}
+          onClose={closeDrink}
+          onConfirm={(bottleId) => void confirmDrink(drinkTarget, bottleId)}
         />
       )}
       {ratingItem && <RatingDialog item={ratingItem} action={action} refresh={load} onClose={() => setRatingItem(null)} />}
@@ -777,10 +843,10 @@ export default function VinskapetApp() {
             const wine = data.wines.find((item) => item.vintageId === vintageId);
             if (wine) { setScannerOpen(false); openWine(wine); }
           }}
-          onDrink={async (vintageId) => {
+          onDrink={async (vintageId, bottleId) => {
             const wine = data.wines.find((item) => item.vintageId === vintageId);
             if (!wine) throw new Error("Vinen finnes ikke lenger i vinskapet.");
-            const result = await drinkWine(wine);
+            const result = await drinkWine(wine, bottleId);
             if (!result.ok) throw new Error(result.message);
           }}
         />

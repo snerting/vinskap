@@ -375,26 +375,21 @@ export async function POST(request: Request) {
 
     if (action === "drinkOne") {
       const vintageId = required(body.vintageId, "Årgang", 80);
-      const bottle = await database
-        .prepare(`SELECT id FROM bottles WHERE cellar_id = ? AND vintage_id = ? AND status = 'available'
-          ORDER BY added_at ASC, id ASC LIMIT 1`)
-        .bind(cellarId, vintageId)
-        .first<{ id: string }>();
-      if (!bottle) fail("Det er ingen flasker igjen av denne vinen.", 409);
+      const bottleId = required(body.bottleId, "Flaske", 80);
       const consumptionId = crypto.randomUUID();
       const results = await database.batch([
         database.prepare(`INSERT INTO consumptions (id, cellar_id, bottle_id, user_id)
           SELECT ?, cellar_id, id, ? FROM bottles
-          WHERE id = ? AND cellar_id = ? AND status = 'available'`)
-          .bind(consumptionId, user.userId, bottle.id, cellarId),
+          WHERE id = ? AND cellar_id = ? AND vintage_id = ? AND status = 'available'`)
+          .bind(consumptionId, user.userId, bottleId, cellarId, vintageId),
         database.prepare(`UPDATE bottles SET status = 'consumed', consumed_by = ?, consumed_at = CURRENT_TIMESTAMP, consumption_id = ?
-          WHERE id = ? AND cellar_id = ? AND status = 'available'`)
-          .bind(user.userId, consumptionId, bottle.id, cellarId),
+          WHERE id = ? AND cellar_id = ? AND vintage_id = ? AND status = 'available'`)
+          .bind(user.userId, consumptionId, bottleId, cellarId, vintageId),
       ]);
       if (Number(results[0].meta?.changes ?? 0) !== 1 || Number(results[1].meta?.changes ?? 0) !== 1) {
-        fail("Flasken ble akkurat brukt av et annet medlem. Beholdningen er oppdatert.", 409);
+        fail("Den valgte flasken er ikke lenger tilgjengelig. Velg en annen flaske.", 409);
       }
-      return Response.json({ ok: true, consumptionId, bottleId: bottle.id });
+      return Response.json({ ok: true, consumptionId, bottleId });
     }
 
     if (action === "removeBottle") {

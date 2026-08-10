@@ -42,6 +42,7 @@ import PurchaseFields, {
   purchaseDetailsError,
   type PurchaseDetails,
 } from "./PurchaseFields";
+import DrinkBottleConfirmation, { type AvailableBottle } from "./DrinkBottleConfirmation";
 
 type ScanIntent = "add" | "out";
 type ScanWine = {
@@ -54,6 +55,7 @@ type ScanWine = {
   region: string | null;
   imageUrl: string | null;
   availableCount: number;
+  availableBottles: AvailableBottle[];
 };
 type KnownLookup = {
   kind: "known";
@@ -154,7 +156,7 @@ type Props = {
   refresh: (quiet?: boolean) => Promise<void>;
   onClose: () => void;
   onOpenWine: (vintageId: string) => void;
-  onDrink: (vintageId: string) => void | Promise<void>;
+  onDrink: (vintageId: string, bottleId: string) => void | Promise<void>;
 };
 
 const wineTypeCopy: Record<string, string> = {
@@ -189,18 +191,18 @@ async function parseResponse<T>(response: Response): Promise<T> {
   return payload;
 }
 
-function Modal({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+function Modal({ onClose, children, closeDisabled = false }: { onClose: () => void; children: ReactNode; closeDisabled?: boolean }) {
   useEffect(() => {
-    const keydown = (event: KeyboardEvent) => event.key === "Escape" && onClose();
+    const keydown = (event: KeyboardEvent) => event.key === "Escape" && !closeDisabled && onClose();
     document.addEventListener("keydown", keydown);
     return () => document.removeEventListener("keydown", keydown);
-  }, [onClose]);
+  }, [closeDisabled, onClose]);
   return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && !closeDisabled && onClose()}>
       <section className="modal-card scan-modal label-scan-modal" role="dialog" aria-modal="true" aria-label="Legg til, drikk eller fjern flaske">
         <header className="modal-header">
           <h2>Skann flaske</h2>
-          <button className="icon-button" type="button" onClick={onClose} aria-label="Lukk"><X aria-hidden="true" /></button>
+          <button className="icon-button" type="button" disabled={closeDisabled} onClick={onClose} aria-label="Lukk"><X aria-hidden="true" /></button>
         </header>
         {children}
       </section>
@@ -337,6 +339,7 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
   const [inventoryQuery, setInventoryQuery] = useState("");
   const [showAllInventory, setShowAllInventory] = useState(false);
   const [showRemovalReasons, setShowRemovalReasons] = useState(false);
+  const [showDrinkConfirmation, setShowDrinkConfirmation] = useState(false);
   const [removalReason, setRemovalReason] = useState<"given_away" | "broken" | "other">("other");
   const [outError, setOutError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -359,6 +362,11 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
       }
     });
   }, [stopCamera]);
+  useEffect(() => {
+    // Keep the selected vintage in sync after refreshes, including 409 conflicts.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSelectedOutWine((current) => current ? wines.find((wine) => wine.vintageId === current.vintageId) ?? null : null);
+  }, [wines]);
 
   const chooseIntent = (nextIntent: ScanIntent) => {
     stopCamera();
@@ -374,6 +382,7 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
     setInventoryQuery("");
     setShowAllInventory(false);
     setShowRemovalReasons(false);
+    setShowDrinkConfirmation(false);
     setOutError(null);
     setMessage("");
     setMode("method");
@@ -389,6 +398,7 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
   const chooseOutWine = (wine: ScanWine) => {
     setSelectedOutWine(wine);
     setShowRemovalReasons(false);
+    setShowDrinkConfirmation(false);
     setRemovalReason("other");
     setOutError(null);
     setMode("outcome");
@@ -620,12 +630,12 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
     setMode("inventory");
   };
 
-  const drinkSelected = async () => {
-    if (!selectedOutWine?.availableCount) return;
+  const drinkSelected = async (bottleId: string) => {
+    if (!selectedOutWine?.availableBottles.some((bottle) => bottle.bottleId === bottleId)) return;
     setBusy(true);
     setOutError(null);
     try {
-      await onDrink(selectedOutWine.vintageId);
+      await onDrink(selectedOutWine.vintageId, bottleId);
     } catch (error) {
       setOutError(error instanceof Error ? error.message : "Flasken kunne ikke registreres som drukket.");
     } finally {
@@ -749,7 +759,7 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
   const codeReadout = code ? <div className="source-note scan-code-readout"><ScanLine aria-hidden="true" /><span><small>Skannet strekkode</small><b>{code}</b></span></div> : null;
 
   return (
-    <Modal onClose={close}>
+    <Modal onClose={close} closeDisabled={busy}>
       {mode === "intent" && <div className="scan-choice-screen">
         <header><span className="eyebrow">Først velger du handling</span><h3>Hva vil du gjøre?</h3><p>Da viser vi bare stegene du trenger.</p></header>
         <div className="scan-intent-grid">
@@ -822,10 +832,17 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
       </div></>}
 
       {mode === "outcome" && selectedOutWine && <><ScanProgress active="outcome" intent="out" /><div className="outcome-screen">
-        <button className="back-button" type="button" onClick={() => setMode(known && code ? "known" : "inventory")}><ArrowLeft /> Velg en annen flaske</button>
+        <button className="back-button" type="button" disabled={busy} onClick={() => {
+          if (showDrinkConfirmation) {
+            setShowDrinkConfirmation(false);
+            setOutError(null);
+          } else {
+            setMode(known && code ? "known" : "inventory");
+          }
+        }}><ArrowLeft /> {showDrinkConfirmation ? "Tilbake til valg" : "Velg en annen flaske"}</button>
         <div className="outcome-wine"><span className={`inventory-match-art inventory-match-art--${selectedOutWine.wineType}`}>{selectedOutWine.imageUrl ? <img src={selectedOutWine.imageUrl} alt="" /> : <WineIcon aria-hidden="true" />}</span><span><small>{selectedOutWine.vintage}</small><b>{selectedOutWine.name}</b><em>{selectedOutWine.producer || "Produsent ikke oppgitt"}</em><strong>{selectedOutWine.availableCount} {selectedOutWine.availableCount === 1 ? "flaske" : "flasker"} på lager</strong></span></div>
-        {!showRemovalReasons ? <div className="outcome-choice"><header><span className="eyebrow">Siste steg</span><h3>Hva skjer med flasken?</h3><p>Velg om den skal registreres som drukket eller bare fjernes fra beholdningen.</p></header><button className="primary-button" type="button" disabled={busy} onClick={() => void drinkSelected()}>{busy ? <LoaderCircle className="spin" /> : <WineIcon />} Drikk flasken</button><button className="secondary-button detail-remove-button" type="button" disabled={busy} onClick={() => setShowRemovalReasons(true)}><Trash2 /> Fjern av en annen grunn</button><button className="text-button" type="button" disabled={busy} onClick={() => onOpenWine(selectedOutWine.vintageId)}>Se detaljer om vinen</button></div> : <form className="scan-remove-form" onSubmit={removeSelected}><div><span className="eyebrow">Fjern flaske</span><h3>Hvorfor fjernes den?</h3><p>Flasken blir ikke registrert som drukket.</p></div><fieldset className="remove-reason-picker"><legend>Velg en grunn</legend>{([['given_away', 'Gitt bort'], ['broken', 'Knust eller skadet'], ['other', 'Annet']] as const).map(([value, label]) => <label key={value} className={removalReason === value ? "selected" : ""}><input type="radio" name="scan-removal-reason" value={value} checked={removalReason === value} onChange={() => { setRemovalReason(value); setOutError(null); }} /><span>{label}</span></label>)}</fieldset><div className="button-row"><button className="text-button" type="button" disabled={busy} onClick={() => setShowRemovalReasons(false)}>Tilbake</button><button className="danger-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Trash2 />} Fjern flasken</button></div></form>}
-        {outError && <p className="form-error outcome-error" role="alert"><AlertTriangle />{outError}</p>}
+        {showDrinkConfirmation ? <DrinkBottleConfirmation bottles={selectedOutWine.availableBottles} busy={busy} error={outError} onCancel={() => { setShowDrinkConfirmation(false); setOutError(null); }} onConfirm={drinkSelected} /> : !showRemovalReasons ? <div className="outcome-choice"><header><span className="eyebrow">Siste steg</span><h3>Hva skjer med flasken?</h3><p>Velg om den skal registreres som drukket eller bare fjernes fra beholdningen.</p></header><button className="primary-button" type="button" disabled={busy} onClick={() => { setOutError(null); setShowDrinkConfirmation(true); }}><WineIcon /> Drikk flasken</button><button className="secondary-button detail-remove-button" type="button" disabled={busy} onClick={() => setShowRemovalReasons(true)}><Trash2 /> Fjern av en annen grunn</button><button className="text-button" type="button" disabled={busy} onClick={() => onOpenWine(selectedOutWine.vintageId)}>Se detaljer om vinen</button></div> : <form className="scan-remove-form" onSubmit={removeSelected}><div><span className="eyebrow">Fjern flaske</span><h3>Hvorfor fjernes den?</h3><p>Flasken blir ikke registrert som drukket.</p></div><fieldset className="remove-reason-picker"><legend>Velg en grunn</legend>{([['given_away', 'Gitt bort'], ['broken', 'Knust eller skadet'], ['other', 'Annet']] as const).map(([value, label]) => <label key={value} className={removalReason === value ? "selected" : ""}><input type="radio" name="scan-removal-reason" value={value} checked={removalReason === value} onChange={() => { setRemovalReason(value); setOutError(null); }} /><span>{label}</span></label>)}</fieldset><div className="button-row"><button className="text-button" type="button" disabled={busy} onClick={() => setShowRemovalReasons(false)}>Tilbake</button><button className="danger-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Trash2 />} Fjern flasken</button></div></form>}
+        {outError && !showDrinkConfirmation && <p className="form-error outcome-error" role="alert"><AlertTriangle />{outError}</p>}
       </div></>}
 
       {mode === "form" && <>{(selectedCandidate || productSuggestion || captured.length > 0) && <ScanProgress active="confirm" intent="add" />}<form className="scan-form identification-form" onSubmit={saveWine}>

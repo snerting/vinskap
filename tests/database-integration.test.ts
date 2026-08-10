@@ -148,30 +148,54 @@ test("a user can own one cellar and be a member of another", async () => {
   db.close();
 });
 
-test("conditional drink operation consumes exactly one and never goes negative", async () => {
+test("conditional drink operation consumes exactly the selected bottle and rejects stale or mismatched selections", async () => {
   const db = await database();
-  db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A')");
-  db.run("INSERT INTO cellars (id,name,created_by) VALUES ('c1','A sitt','u1')");
-  db.run("INSERT INTO memberships (cellar_id,user_id) VALUES ('c1','u1')");
-  db.run("INSERT INTO wine_products (id,cellar_id,barcode,name) VALUES ('p1','c1','7090057530011','Vin A')");
-  db.run("INSERT INTO wine_vintages (id,product_id,vintage_label) VALUES ('v1','p1','2020')");
-  db.run("INSERT INTO bottles (id,cellar_id,vintage_id,added_by) VALUES ('b1','c1','v1','u1')");
+  db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A'),('u2','b@example.no','B')");
+  db.run("INSERT INTO cellars (id,name,created_by) VALUES ('c1','A sitt','u1'),('c2','B sitt','u2')");
+  db.run("INSERT INTO memberships (cellar_id,user_id) VALUES ('c1','u1'),('c2','u2')");
+  db.run(`INSERT INTO wine_products (id,cellar_id,barcode,name)
+    VALUES ('p1','c1','7090057530011','Vin A'),
+           ('p2','c1','7090057530012','Vin B'),
+           ('p3','c2','7090057530013','Vin C')`);
+  db.run(`INSERT INTO wine_vintages (id,product_id,vintage_label)
+    VALUES ('v1','p1','2020'),('v2','p2','2021'),('v3','p3','2022')`);
+  db.run(`INSERT INTO bottles (id,cellar_id,vintage_id,added_by,added_at)
+    VALUES ('b-old','c1','v1','u1','2026-08-01 10:00:00'),
+           ('b-selected','c1','v1','u1','2026-08-02 10:00:00'),
+           ('b-other-vintage','c1','v2','u1','2026-08-03 10:00:00'),
+           ('b-other-cellar','c2','v3','u2','2026-08-04 10:00:00')`);
 
-  const consume = (consumptionId: string) => {
+  const consume = (consumptionId: string, bottleId: string, cellarId: string, vintageId: string) => {
     db.run("BEGIN");
     db.run(`INSERT INTO consumptions (id,cellar_id,bottle_id,user_id)
-      SELECT ?,cellar_id,id,? FROM bottles WHERE id=? AND cellar_id=? AND status='available'`, [consumptionId, "u1", "b1", "c1"]);
+      SELECT ?,cellar_id,id,? FROM bottles
+      WHERE id=? AND cellar_id=? AND vintage_id=? AND status='available'`,
+    [consumptionId, "u1", bottleId, cellarId, vintageId]);
     const inserted = db.getRowsModified();
-    db.run("UPDATE bottles SET status='consumed',consumed_by=?,consumed_at=CURRENT_TIMESTAMP,consumption_id=? WHERE id=? AND cellar_id=? AND status='available'", ["u1", consumptionId, "b1", "c1"]);
+    db.run(`UPDATE bottles SET status='consumed',consumed_by=?,consumed_at=CURRENT_TIMESTAMP,consumption_id=?
+      WHERE id=? AND cellar_id=? AND vintage_id=? AND status='available'`,
+    ["u1", consumptionId, bottleId, cellarId, vintageId]);
     const updated = db.getRowsModified();
     db.run("COMMIT");
     return { inserted, updated };
   };
 
-  assert.deepEqual(consume("x1"), { inserted: 1, updated: 1 });
-  assert.deepEqual(consume("x2"), { inserted: 0, updated: 0 });
-  const result = db.exec("SELECT status,(SELECT COUNT(*) FROM consumptions) AS history_count FROM bottles")[0].values[0];
-  assert.deepEqual(result, ["consumed", 1]);
+  assert.deepEqual(consume("wrong-vintage", "b-selected", "c1", "v2"), { inserted: 0, updated: 0 });
+  assert.deepEqual(consume("wrong-cellar", "b-selected", "c2", "v1"), { inserted: 0, updated: 0 });
+  assert.equal(db.exec("SELECT COUNT(*) FROM consumptions")[0].values[0][0], 0);
+
+  assert.deepEqual(consume("x1", "b-selected", "c1", "v1"), { inserted: 1, updated: 1 });
+  assert.deepEqual(consume("x2", "b-selected", "c1", "v1"), { inserted: 0, updated: 0 });
+
+  assert.deepEqual(db.exec("SELECT id,status,consumption_id FROM bottles ORDER BY id")[0].values, [
+    ["b-old", "available", null],
+    ["b-other-cellar", "available", null],
+    ["b-other-vintage", "available", null],
+    ["b-selected", "consumed", "x1"],
+  ]);
+  assert.deepEqual(db.exec("SELECT id,cellar_id,bottle_id,user_id FROM consumptions")[0].values, [
+    ["x1", "c1", "b-selected", "u1"],
+  ]);
   db.close();
 });
 
