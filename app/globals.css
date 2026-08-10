@@ -273,6 +273,8 @@ select { appearance: none; padding-right: 36px; }
 .account-card h2 { margin: 3px 0; font-family: Georgia, serif; font-size: 1.45rem; font-weight: 500; }
 .account-card p { margin: 0; font-size: .84rem; }
 .account-card .secondary-button { grid-column: 1 / -1; }
+.install-card .primary-button { width: 100%; }
+.install-card > p { margin-bottom: 16px; font-size: .86rem; }
 .large-avatar, .avatar { display: grid; place-items: center; border-radius: 50%; background: var(--wine-soft); color: var(--wine); font-weight: 800; }
 .large-avatar { width: 62px; height: 62px; font-size: 1.4rem; }
 .avatar { width: 38px; height: 38px; }
@@ -602,7 +604,7 @@ select { appearance: none; padding-right: 36px; }
   .recent-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .wine-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .profile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .account-card, .invite-card, .cellars-card, .tag-manager-card { grid-column: span 2; }
+  .account-card, .install-card, .invite-card, .cellars-card, .tag-manager-card { grid-column: span 2; }
   .account-card { grid-template-columns: auto 1fr auto; }
   .account-card .secondary-button { grid-column: auto; }
   .invite-card form { grid-template-columns: 1fr auto; align-items: end; }

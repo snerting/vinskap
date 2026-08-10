@@ -10,6 +10,7 @@ import {
   CircleCheck,
   Clock3,
   Copy,
+  Download,
   ExternalLink,
   Grape,
   Home,
@@ -65,6 +66,11 @@ type WineSort = "priority" | "drinkEnd" | "name" | "producer" | "country" | "reg
 type ScrewCapChoice = "unknown" | "yes" | "no";
 type ScrewCapFilter = "all" | ScrewCapChoice;
 type BottleRemovalReason = "given_away" | "broken" | "other";
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+}
 
 type AppUser = { id: string; email: string; displayName: string; isDemo: boolean };
 type Cellar = { id: string; name: string; createdBy: string; membershipRole: string; role: string; joinedAt: string };
@@ -348,8 +354,10 @@ export default function VinskapetApp() {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [newCellarOpen, setNewCellarOpen] = useState(false);
   const [toast, setToast] = useState<{ message: string; undoId?: string } | null>(null);
+  const [canInstall, setCanInstall] = useState(false);
   const activeCellarIdRef = useRef<string | null>(null);
   const loadSequenceRef = useRef(0);
+  const installPromptRef = useRef<BeforeInstallPromptEvent | null>(null);
 
   const load = useCallback(async (quiet = false, requestedCellarId?: string | null) => {
     const sequence = ++loadSequenceRef.current;
@@ -411,7 +419,7 @@ export default function VinskapetApp() {
     document.addEventListener("visibilitychange", onVisible);
     const interval = window.setInterval(() => document.visibilityState === "visible" && void load(true), 30_000);
     if ("serviceWorker" in navigator && process.env.NODE_ENV === "production") {
-      void navigator.serviceWorker.register("/sw.js");
+      void navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" }).catch(() => undefined);
     }
     return () => {
       window.removeEventListener("online", updateNetwork);
@@ -420,6 +428,48 @@ export default function VinskapetApp() {
       window.clearInterval(interval);
     };
   }, [load]);
+
+  useEffect(() => {
+    const displayMode = window.matchMedia("(display-mode: standalone)");
+    const isStandalone = () => displayMode.matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+    const clearInstallPrompt = () => {
+      installPromptRef.current = null;
+      setCanInstall(false);
+    };
+    const onBeforeInstallPrompt = (event: Event) => {
+      event.preventDefault();
+      if (isStandalone()) return;
+      installPromptRef.current = event as BeforeInstallPromptEvent;
+      setCanInstall(true);
+    };
+    const onDisplayModeChange = () => {
+      if (isStandalone()) clearInstallPrompt();
+    };
+
+    if (isStandalone()) clearInstallPrompt();
+    window.addEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+    window.addEventListener("appinstalled", clearInstallPrompt);
+    displayMode.addEventListener("change", onDisplayModeChange);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+      window.removeEventListener("appinstalled", clearInstallPrompt);
+      displayMode.removeEventListener("change", onDisplayModeChange);
+      installPromptRef.current = null;
+    };
+  }, []);
+
+  const installApp = useCallback(async () => {
+    const installPrompt = installPromptRef.current;
+    if (!installPrompt) return;
+    installPromptRef.current = null;
+    setCanInstall(false);
+    try {
+      await installPrompt.prompt();
+      await installPrompt.userChoice;
+    } catch {
+      // The prompt may become invalid if the browser changes installation state.
+    }
+  }, []);
 
   useEffect(() => {
     if (!data) return;
@@ -624,6 +674,8 @@ export default function VinskapetApp() {
               refresh={load}
               theme={theme}
               setTheme={chooseTheme}
+              canInstall={canInstall}
+              onInstall={installApp}
               onSwitch={switchCellar}
               onCreate={() => setNewCellarOpen(true)}
               switching={syncing}
@@ -946,7 +998,7 @@ function InventoryScreen({ data, inventoryTab, setInventoryTab, onOpen, onOpenCo
   );
 }
 
-function ProfileScreen({ data, action, refresh, theme, setTheme, onSwitch, onCreate, switching }: { data: AppData; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void>; theme: Theme; setTheme: (theme: Theme) => void; onSwitch: (cellarId: string) => Promise<void>; onCreate: () => void; switching: boolean }) {
+function ProfileScreen({ data, action, refresh, theme, setTheme, canInstall, onInstall, onSwitch, onCreate, switching }: { data: AppData; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void>; theme: Theme; setTheme: (theme: Theme) => void; canInstall: boolean; onInstall: () => Promise<void>; onSwitch: (cellarId: string) => Promise<void>; onCreate: () => void; switching: boolean }) {
   const [email, setEmail] = useState("");
   const [inviteLink, setInviteLink] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -964,6 +1016,7 @@ function ProfileScreen({ data, action, refresh, theme, setTheme, onSwitch, onCre
       <header className="page-heading"><div><span className="eyebrow">Konto og innstillinger</span><h1>Profil</h1><p>Her kan du bytte vinskap, invitere andre og rydde i merkelappene.</p></div></header>
       <div className="profile-grid">
         <section className="profile-card account-card"><span className="large-avatar">{data.user.displayName.slice(0, 1).toUpperCase()}</span><div><span className="eyebrow">Din konto</span><h2>{data.user.displayName}</h2><p>{data.user.email}</p>{data.user.isDemo && <span className="demo-badge">Prøvevinskap</span>}</div><a className="secondary-button" href="/signout-with-chatgpt?return_to=%2F">Logg ut</a></section>
+        {canInstall && <section className="profile-card install-card"><div className="card-title"><span><Download /></span><div><span className="eyebrow">På denne enheten</span><h2>Bruk Vinskapet som app</h2></div></div><p>Åpne Vinskapet direkte fra startskjermen og få en mer app-lignende opplevelse.</p><button className="primary-button" type="button" onClick={() => void onInstall()}><Download /> Installer app</button></section>}
         <section className="profile-card cellars-card">
           <div className="card-title"><span><WineIcon /></span><div><span className="eyebrow">Dine vinskap</span><h2>Velg eller opprett vinskap</h2></div></div>
           <p>Hvert vinskap har egen beholdning, historikk og medlemmer.</p>
