@@ -60,6 +60,8 @@ Regler:
 - Kopierte nettsider er ikke uavhengig bekreftelse. Behold og forklar motstridende kilder.
 - Alle eksterne felt må peke til sourceIds. Kilder skal ha klikkbar URL, tittel, utgiver, hentetidspunkt, type og støttede felt.
 - Lagringstid er et kildebelagt intervall. Ikke presenter ett år som ubetinget fasit.
+- storageAdvice skal kort beskrive anbefalt oppbevaring, for eksempel mørkt, rolig og med stabil temperatur. Ikke gjenta temperaturtall i friteksten.
+- storageTemperatureC skal være et realistisk temperaturintervall i grader Celsius for oppbevaring av den konkrete vinen. servingTemperatureC skal være anbefalt temperaturintervall når vinen drikkes. Bruk null når grunnlaget er for svakt, og skill tydelig mellom oppbevarings- og drikketemperatur.
 - Finn typiske matkombinasjoner og klassifiser dem bare med de tillatte verdiene i foodPairings. Ta bare med kategorier som passer godt, ikke alle som kan fungere.
 - servingStyle skal uttrykke om vinen er fin uten mat, fungerer både med og uten mat, bør drikkes med mat, eller er ukjent. servingAdvice skal kort forklare hvorfor og eventuelt hvilken matstil som balanserer vinen.
 - aromas, flavors og tastingNote skal være en kildebelagt eller tydelig typisk smaksprofil for den eksakte vinen og årgangen. Du har ikke smakt vinen selv: ikke dikt opp sanseinntrykk, og bruk tom array eller null når grunnlaget er for svakt.

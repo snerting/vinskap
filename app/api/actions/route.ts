@@ -31,6 +31,16 @@ function month(value: unknown): string | null {
   return /^\d{4}-(0[1-9]|1[0-2])$/.test(result) ? result : null;
 }
 
+function temperatureRange(value: unknown): { minC: number; maxC: number } | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const range = value as Record<string, unknown>;
+  const minC = typeof range.minC === "number" ? range.minC : Number.NaN;
+  const maxC = typeof range.maxC === "number" ? range.maxC : Number.NaN;
+  return Number.isFinite(minC) && Number.isFinite(maxC) && minC >= -5 && maxC <= 35 && minC <= maxC
+    ? { minC, maxC }
+    : null;
+}
+
 async function sha256(value: string): Promise<string> {
   const bytes = new TextEncoder().encode(value);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
@@ -232,6 +242,9 @@ export async function POST(request: Request) {
       const aromas = parseStringList(identificationCandidate?.aromas);
       const flavors = parseStringList(identificationCandidate?.flavors);
       const tastingNote = identificationCandidate ? text(identificationCandidate.tastingNote, 1200) || null : null;
+      const storageAdvice = identificationCandidate ? text(identificationCandidate.storageAdvice, 500) || null : null;
+      const storageTemperature = temperatureRange(identificationCandidate?.storageTemperatureC);
+      const servingTemperature = temperatureRange(identificationCandidate?.servingTemperatureC);
 
       let wineVintage = await database
         .prepare("SELECT id, drink_window_manual AS drinkWindowManual FROM wine_vintages WHERE product_id = ? AND vintage_label = ? LIMIT 1")
@@ -261,8 +274,10 @@ export async function POST(request: Request) {
         const vintageId = crypto.randomUUID();
         await database.prepare(`INSERT OR IGNORE INTO wine_vintages
           (id, product_id, vintage_label, drink_start, drink_end, drink_source, drink_confidence, drink_explanation,
-            drink_window_manual, screw_cap, food_pairings_json, serving_style, serving_advice, aromas_json, flavors_json, tasting_note)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            drink_window_manual, screw_cap, food_pairings_json, serving_style, serving_advice, aromas_json, flavors_json, tasting_note,
+            storage_advice, storage_temperature_min_c, storage_temperature_max_c,
+            serving_temperature_min_c, serving_temperature_max_c, profile_source)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
           .bind(
             vintageId,
             product.id,
@@ -282,6 +297,12 @@ export async function POST(request: Request) {
             JSON.stringify(aromas),
             JSON.stringify(flavors),
             tastingNote,
+            storageAdvice,
+            storageTemperature?.minC ?? null,
+            storageTemperature?.maxC ?? null,
+            servingTemperature?.minC ?? null,
+            servingTemperature?.maxC ?? null,
+            identificationCandidate ? "openai" : "manual",
           )
           .run();
         wineVintage = await database
@@ -292,7 +313,9 @@ export async function POST(request: Request) {
       if (!wineVintage) fail("Årgangen kunne ikke lagres.", 500);
       if (identificationCandidate) {
         await database.prepare(`UPDATE wine_vintages SET food_pairings_json = ?, serving_style = ?, serving_advice = ?,
-          aromas_json = ?, flavors_json = ?, tasting_note = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
+          aromas_json = ?, flavors_json = ?, tasting_note = ?, storage_advice = ?,
+          storage_temperature_min_c = ?, storage_temperature_max_c = ?, serving_temperature_min_c = ?,
+          serving_temperature_max_c = ?, profile_source = 'openai', updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
           .bind(
             JSON.stringify(foodPairings),
             servingStyle,
@@ -300,6 +323,11 @@ export async function POST(request: Request) {
             JSON.stringify(aromas),
             JSON.stringify(flavors),
             tastingNote,
+            storageAdvice,
+            storageTemperature?.minC ?? null,
+            storageTemperature?.maxC ?? null,
+            servingTemperature?.minC ?? null,
+            servingTemperature?.maxC ?? null,
             wineVintage.id,
           )
           .run();
@@ -332,6 +360,7 @@ export async function POST(request: Request) {
               drinkStart: month(body.drinkStart), drinkEnd: month(body.drinkEnd),
               screwCap: screwCap == null ? null : Boolean(screwCap),
               foodPairings, servingStyle, servingAdvice, aromas, flavors, tastingNote,
+              storageAdvice, storageTemperatureC: storageTemperature, servingTemperatureC: servingTemperature,
             }),
             body.candidateEdited ? 1 : 0,
           )

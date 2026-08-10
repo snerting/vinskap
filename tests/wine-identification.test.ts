@@ -29,6 +29,9 @@ function candidate(overrides: Record<string, unknown> = {}) {
     drinkFromYear: 2024,
     drinkToYear: 2030,
     peakPeriod: { fromYear: 2026, toYear: 2029 },
+    storageAdvice: "Oppbevares mørkt og rolig med stabil temperatur.",
+    storageTemperatureC: { minC: 10, maxC: 12 },
+    servingTemperatureC: { minC: 14, maxC: 16 },
     foodPairings: ["poultry", "vegetables", "cheese"],
     servingStyle: "with_or_without_food",
     servingAdvice: "Fungerer både alene og til fugl eller soppretter.",
@@ -89,7 +92,11 @@ test("accepts a valid identified response without fallback", async () => {
   assert.equal(result.identification.candidates[0].candidateId.startsWith("wine_"), true);
   assert.deepEqual(result.identification.candidates[0].foodPairings, ["poultry", "vegetables", "cheese"]);
   assert.equal(result.identification.candidates[0].servingStyle, "with_or_without_food");
+  assert.deepEqual(result.identification.candidates[0].storageTemperatureC, { minC: 10, maxC: 12 });
+  assert.deepEqual(result.identification.candidates[0].servingTemperatureC, { minC: 14, maxC: 16 });
   assert.match(requestBody, /norsk bokmål/i);
+  assert.match(requestBody, /storageTemperatureC/);
+  assert.match(requestBody, /servingTemperatureC/);
 });
 
 test("identifies from one front label without presenting an internal session as a barcode", async () => {

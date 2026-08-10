@@ -7,11 +7,12 @@ import {
   type ServingStyle,
 } from "./wine-profile";
 
-export const WINE_IDENTIFICATION_SCHEMA_VERSION = "wine-identification.v2";
-export const WINE_IDENTIFICATION_PROMPT_VERSION = "wine-label.prompt.v3";
+export const WINE_IDENTIFICATION_SCHEMA_VERSION = "wine-identification.v3";
+export const WINE_IDENTIFICATION_PROMPT_VERSION = "wine-label.prompt.v4";
 
 export type IdentificationStatus = "identified" | "ambiguous" | "insufficient_image" | "not_found";
 export type IdentificationConfidence = "high" | "medium" | "low";
+export type TemperatureRange = { minC: number; maxC: number };
 
 export type VisibleLabelFact = {
   field: string;
@@ -51,6 +52,9 @@ export type WineCandidate = {
   drinkFromYear: number | null;
   drinkToYear: number | null;
   peakPeriod: { fromYear: number | null; toYear: number | null } | null;
+  storageAdvice: string | null;
+  storageTemperatureC: TemperatureRange | null;
+  servingTemperatureC: TemperatureRange | null;
   foodPairings: FoodPairing[];
   servingStyle: ServingStyle;
   servingAdvice: string | null;
@@ -127,6 +131,29 @@ export const WINE_IDENTIFICATION_JSON_SCHEMA = {
               },
             ],
           },
+          storageAdvice: nullableString,
+          storageTemperatureC: {
+            anyOf: [
+              { type: "null" },
+              {
+                type: "object",
+                additionalProperties: false,
+                properties: { minC: { type: "number" }, maxC: { type: "number" } },
+                required: ["minC", "maxC"],
+              },
+            ],
+          },
+          servingTemperatureC: {
+            anyOf: [
+              { type: "null" },
+              {
+                type: "object",
+                additionalProperties: false,
+                properties: { minC: { type: "number" }, maxC: { type: "number" } },
+                required: ["minC", "maxC"],
+              },
+            ],
+          },
           foodPairings: { type: "array", items: { type: "string", enum: FOOD_PAIRING_VALUES } },
           servingStyle: { type: "string", enum: SERVING_STYLE_VALUES },
           servingAdvice: nullableString,
@@ -155,6 +182,7 @@ export const WINE_IDENTIFICATION_JSON_SCHEMA = {
         required: [
           "candidateId", "producer", "name", "vintageYear", "country", "region", "appellation", "grapes",
           "wineType", "alcoholPercent", "bottleSizeMl", "drinkFromYear", "drinkToYear", "peakPeriod",
+          "storageAdvice", "storageTemperatureC", "servingTemperatureC",
           "foodPairings", "servingStyle", "servingAdvice", "aromas", "flavors", "tastingNote",
           "confidence", "confidenceReasons", "fieldClaims", "conflicts", "warnings",
         ],
@@ -207,6 +235,15 @@ function integerOrNull(value: unknown, minimum = 1800, maximum = 2200): number |
 
 function numberOrNull(value: unknown, minimum: number, maximum: number): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= minimum && value <= maximum ? value : null;
+}
+
+function temperatureRange(value: unknown): TemperatureRange | null {
+  const range = record(value);
+  if (!range) return null;
+  const minC = numberOrNull(range.minC, -5, 35);
+  const maxC = numberOrNull(range.maxC, -5, 35);
+  if (minC == null || maxC == null || minC > maxC) return null;
+  return { minC, maxC };
 }
 
 function safeUrl(value: unknown): string | null {
@@ -310,6 +347,9 @@ export async function normalizeWineIdentification(value: unknown): Promise<WineI
         fromYear: integerOrNull(peak.fromYear, 1900, 2200),
         toYear: integerOrNull(peak.toYear, 1900, 2200),
       } : null,
+      storageAdvice: optionalText(candidate.storageAdvice, 500),
+      storageTemperatureC: temperatureRange(candidate.storageTemperatureC),
+      servingTemperatureC: temperatureRange(candidate.servingTemperatureC),
       foodPairings: normalizeFoodPairings(candidate.foodPairings),
       servingStyle: normalizeServingStyle(candidate.servingStyle),
       servingAdvice: optionalText(candidate.servingAdvice, 500),

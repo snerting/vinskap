@@ -85,18 +85,21 @@ test("same barcode supports multiple vintages without cross-cellar leakage", asy
   db.close();
 });
 
-test("wine vintages persist searchable food pairings and sensory profiles", async () => {
+test("wine vintages persist searchable food pairings, sensory profiles and temperature advice", async () => {
   const db = await database();
   db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A')");
   db.run("INSERT INTO cellars (id,name,created_by) VALUES ('c1','A sitt','u1')");
   db.run("INSERT INTO wine_products (id,cellar_id,barcode,name) VALUES ('p1','c1','7090057530011','Vin A')");
   db.run(`INSERT INTO wine_vintages
-    (id,product_id,vintage_label,food_pairings_json,serving_style,serving_advice,aromas_json,flavors_json,tasting_note)
-    VALUES ('v1','p1','2022','["red_meat","cheese"]','with_food','Best til mat','["kirsebær"]','["mørke bær"]','Fyldig og krydret')`);
+    (id,product_id,vintage_label,food_pairings_json,serving_style,serving_advice,aromas_json,flavors_json,tasting_note,
+      storage_advice,storage_temperature_min_c,storage_temperature_max_c,serving_temperature_min_c,serving_temperature_max_c,profile_source)
+    VALUES ('v1','p1','2022','["red_meat","cheese"]','with_food','Best til mat','["kirsebær"]','["mørke bær"]','Fyldig og krydret',
+      'Mørkt og rolig',10,12,14,16,'openai')`);
 
-  const row = db.exec(`SELECT food_pairings_json, serving_style, serving_advice, aromas_json, flavors_json, tasting_note
+  const row = db.exec(`SELECT food_pairings_json, serving_style, serving_advice, aromas_json, flavors_json, tasting_note,
+      storage_advice,storage_temperature_min_c,storage_temperature_max_c,serving_temperature_min_c,serving_temperature_max_c,profile_source
     FROM wine_vintages WHERE id = 'v1'`)[0].values[0];
-  assert.deepEqual(row, ['["red_meat","cheese"]', "with_food", "Best til mat", '["kirsebær"]', '["mørke bær"]', "Fyldig og krydret"]);
+  assert.deepEqual(row, ['["red_meat","cheese"]', "with_food", "Best til mat", '["kirsebær"]', '["mørke bær"]', "Fyldig og krydret", "Mørkt og rolig", 10, 12, 14, 16, "openai"]);
   db.close();
 });
 

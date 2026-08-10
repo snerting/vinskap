@@ -72,6 +72,12 @@ const SCHEMA_STATEMENTS = [
     aromas_json TEXT NOT NULL DEFAULT '[]',
     flavors_json TEXT NOT NULL DEFAULT '[]',
     tasting_note TEXT,
+    storage_advice TEXT,
+    storage_temperature_min_c REAL,
+    storage_temperature_max_c REAL,
+    serving_temperature_min_c REAL,
+    serving_temperature_max_c REAL,
+    profile_source TEXT NOT NULL DEFAULT 'manual',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
@@ -241,6 +247,12 @@ const VINTAGE_PROFILE_COLUMNS = [
   ["aromas_json", "ALTER TABLE wine_vintages ADD COLUMN aromas_json TEXT NOT NULL DEFAULT '[]'"],
   ["flavors_json", "ALTER TABLE wine_vintages ADD COLUMN flavors_json TEXT NOT NULL DEFAULT '[]'"],
   ["tasting_note", "ALTER TABLE wine_vintages ADD COLUMN tasting_note TEXT"],
+  ["storage_advice", "ALTER TABLE wine_vintages ADD COLUMN storage_advice TEXT"],
+  ["storage_temperature_min_c", "ALTER TABLE wine_vintages ADD COLUMN storage_temperature_min_c REAL"],
+  ["storage_temperature_max_c", "ALTER TABLE wine_vintages ADD COLUMN storage_temperature_max_c REAL"],
+  ["serving_temperature_min_c", "ALTER TABLE wine_vintages ADD COLUMN serving_temperature_min_c REAL"],
+  ["serving_temperature_max_c", "ALTER TABLE wine_vintages ADD COLUMN serving_temperature_max_c REAL"],
+  ["profile_source", "ALTER TABLE wine_vintages ADD COLUMN profile_source TEXT NOT NULL DEFAULT 'manual'"],
 ] as const;
 
 const PRODUCT_LOOKUP_CACHE_COLUMNS = [

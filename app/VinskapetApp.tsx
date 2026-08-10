@@ -31,6 +31,7 @@ import {
   Star,
   Sun,
   Tags,
+  Thermometer,
   Trash2,
   UserRound,
   UsersRound,
@@ -98,6 +99,12 @@ type Wine = {
   aromas: string[];
   flavors: string[];
   tastingNote: string | null;
+  storageAdvice: string | null;
+  storageTemperatureMinC: number | null;
+  storageTemperatureMaxC: number | null;
+  servingTemperatureMinC: number | null;
+  servingTemperatureMaxC: number | null;
+  profileSource: string;
   availableCount: number;
   consumedCount: number;
   totalCount: number;
@@ -168,6 +175,12 @@ function screwCapLabel(value: boolean | null): string {
 
 function foodPairingLabel(pairing: FoodPairing): string {
   return FOOD_PAIRING_OPTIONS.find((option) => option.value === pairing)?.label ?? pairing;
+}
+
+function temperatureRange(minC: number | null, maxC: number | null): string | null {
+  if (minC == null || maxC == null) return null;
+  const number = new Intl.NumberFormat("nb-NO", { maximumFractionDigits: 1 });
+  return minC === maxC ? `${number.format(minC)} °C` : `${number.format(minC)}–${number.format(maxC)} °C`;
 }
 
 const norwegianCollator = new Intl.Collator("nb-NO", { sensitivity: "base", numeric: true });
@@ -775,6 +788,9 @@ function HomeScreen({ data, onScan, onOpen, onDrink }: { data: AppData; onScan: 
   const overdue = available.filter((wine) => getDrinkStatus(wine.drinkStart, wine.drinkEnd) === "overdue");
   const soon = available.filter((wine) => getDrinkStatus(wine.drinkStart, wine.drinkEnd) === "soon");
   const ready = available.filter((wine) => getDrinkStatus(wine.drinkStart, wine.drinkEnd) === "ready");
+  const overdueBottles = overdue.reduce((total, wine) => total + wine.availableCount, 0);
+  const soonBottles = soon.reduce((total, wine) => total + wine.availableCount, 0);
+  const readyBottles = ready.reduce((total, wine) => total + wine.availableCount, 0);
   const focus = [...overdue, ...soon, ...ready].slice(0, 4);
   const recent = [...available].sort((a, b) => b.latestAdded.localeCompare(a.latestAdded)).slice(0, 4);
 
@@ -793,9 +809,10 @@ function HomeScreen({ data, onScan, onOpen, onDrink }: { data: AppData; onScan: 
 
       <section className="stat-grid" aria-label="Oversikt">
         <div className="stat-card"><WineIcon aria-hidden="true" /><span><b>{data.stats.available}</b><small>flasker totalt</small></span></div>
-        <div className="stat-card"><AlertTriangle aria-hidden="true" /><span><b>{overdue.length}</b><small>bør drikkes</small></span></div>
-        <div className="stat-card"><Clock3 aria-hidden="true" /><span><b>{soon.length}</b><small>drikk snart</small></span></div>
-        <div className="stat-card"><Sparkles aria-hidden="true" /><span><b>{ready.length}</b><small>klare nå</small></span></div>
+        <div className="stat-card" aria-label={`${overdueBottles} flasker der anbefalt drikkeperiode er passert`}><AlertTriangle aria-hidden="true" /><span><b>{overdueBottles}</b><small>anbefalt periode passert</small></span></div>
+        <div className="stat-card" aria-label={`${soonBottles} flasker som bør drikkes innen seks måneder`}><Clock3 aria-hidden="true" /><span><b>{soonBottles}</b><small>drikk innen 6 mnd.</small></span></div>
+        <div className="stat-card"><Sparkles aria-hidden="true" /><span><b>{readyBottles}</b><small>klare nå</small></span></div>
+        <div className="stat-card" aria-label={`${data.stats.consumed} flasker registrert som drukket`}><CircleCheck aria-hidden="true" /><span><b>{data.stats.consumed}</b><small>drukket</small></span></div>
       </section>
 
       <section className="content-section">
@@ -1208,13 +1225,18 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
   const removedCount = Math.max(0, wine.totalCount - wine.availableCount - wine.consumedCount);
   const publicBarcode = /^\d{8}$|^\d{12,14}$/.test(wine.barcode) ? wine.barcode : null;
   const publicSourceUrl = wine.sourceUrl && /^https?:\/\//i.test(wine.sourceUrl) ? wine.sourceUrl : null;
-  const hasWineProfile = wine.foodPairings.length > 0 || wine.servingStyle !== "unknown" || wine.aromas.length > 0 || wine.flavors.length > 0 || Boolean(wine.tastingNote);
+  const hasTasteProfile = wine.foodPairings.length > 0 || wine.servingStyle !== "unknown" || wine.aromas.length > 0 || wine.flavors.length > 0 || Boolean(wine.tastingNote);
+  const storageTemperature = temperatureRange(wine.storageTemperatureMinC, wine.storageTemperatureMaxC);
+  const servingTemperature = temperatureRange(wine.servingTemperatureMinC, wine.servingTemperatureMaxC);
+  const hasCareProfile = Boolean(wine.storageAdvice || storageTemperature || servingTemperature);
+  const hasWineProfile = hasTasteProfile || hasCareProfile;
+  const profileIsAiGenerated = wine.profileSource === "openai";
   const servingStyle = SERVING_STYLE_COPY[wine.servingStyle];
   return (
     <Modal title={`${wine.name} ${wine.vintage}`} onClose={onClose} className="wine-detail-modal">
       <div className="detail-hero"><WineArtwork wine={wine} size="large" /><div><StatusPill wine={wine} /><span className="eyebrow">{wineTypeCopy[wine.wineType]} · {wine.vintage}</span><h3>{wine.name}</h3><p>{wine.producer || "Produsent ikke oppgitt"}</p><div className="detail-count"><b>{wine.availableCount}</b><span>flasker på lager</span></div></div></div>
       <section className="detail-image-manager" aria-label="Oversiktsbilde">
-        <div><b>Frontetikett i oversikten</b><small>Bruk ditt eget bilde av flaskens frontetikett. Bildet analyseres ikke.</small></div>
+        <div><b>Frontetikett i oversikten</b></div>
         <div className="detail-image-manager__actions">
           <label className={`secondary-button detail-image-upload ${imageBusy ? "disabled" : ""}`}>
             {imageBusy ? <LoaderCircle className="spin" /> : <Camera />} {wine.imageUrl ? "Bytt bilde" : "Legg til bilde"}
@@ -1228,8 +1250,12 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
         <div className="detail-facts"><div><CalendarRange /><span><small>Anbefalt periode</small><b>{drinkWindow(wine)}</b></span></div><div><MapPin /><span><small>Opprinnelse</small><b>{[wine.region, wine.country].filter(Boolean).join(", ") || "Ikke oppgitt"}</b></span></div><div><Grape /><span><small>Druer</small><b>{wine.grapes.join(", ") || "Ikke oppgitt"}</b></span></div></div>
         {consumption && <ConsumptionReview item={consumption} onRate={() => onRate(consumption)} />}
         {hasWineProfile && <section className="detail-section wine-profile-section" aria-labelledby="wine-profile-heading">
-          <div className="section-heading"><div><span className="eyebrow">Smaksprofil og servering</span><h3 id="wine-profile-heading">Hva vinen passer til</h3></div></div>
-          <div className={`serving-style serving-style--${wine.servingStyle}`}><Utensils aria-hidden="true" /><span><b>{servingStyle.label}</b><small>{wine.servingAdvice || servingStyle.description}</small></span></div>
+          <div className="section-heading"><div><span className="eyebrow">Smaksprofil og servering</span><h3 id="wine-profile-heading">Hva vinen passer til</h3></div>{profileIsAiGenerated && <span className="profile-ai-badge" title="Opplysningene i denne seksjonen er generert med AI"><Sparkles aria-hidden="true" /> AI-generert</span>}</div>
+          {hasCareProfile && <div className="wine-care-grid">
+            {(wine.storageAdvice || storageTemperature) && <div><span><Moon aria-hidden="true" /><b>Oppbevaring</b></span><p>{[wine.storageAdvice, storageTemperature].filter(Boolean).join(" · ")}</p></div>}
+            {servingTemperature && <div><span><Thermometer aria-hidden="true" /><b>Drikketemperatur</b></span><p>{servingTemperature}</p></div>}
+          </div>}
+          {hasTasteProfile && <div className={`serving-style serving-style--${wine.servingStyle}`}><Utensils aria-hidden="true" /><span><b>{servingStyle.label}</b><small>{wine.servingAdvice || servingStyle.description}</small></span></div>}
           {wine.foodPairings.length > 0 && <div className="profile-block"><b>Passer godt til</b><div className="profile-tags">{wine.foodPairings.map((pairing) => <span key={pairing}>{foodPairingLabel(pairing)}</span>)}</div></div>}
           {(wine.aromas.length > 0 || wine.flavors.length > 0) && <div className="sensory-grid">
             {wine.aromas.length > 0 && <div><span><Sparkles aria-hidden="true" /><b>Lukt</b></span><p>{wine.aromas.join(" · ")}</p></div>}
