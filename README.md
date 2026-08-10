@@ -52,7 +52,7 @@ Kjernetabellene dekker brukere, vinskap, medlemskap, invitasjoner, produkter, å
 
 Samme strekkode gir ett produkt **per vinskap**, men kan ha mange rader i `wine_vintages`. En flaske peker alltid til nøyaktig én årgang. Dermed kan for eksempel samme EAN lagres som både 2019 og 2021 uten feilaktig sammenslåing.
 
-Lukking lagres per årgang som en treverdi: skrukork, ikke skrukork eller ikke oppgitt. Det gjør at eldre rader kan forbli ukjente, samtidig som vinskapet kan filtreres presist på registrert lukking.
+Egenskaper som skrukork kan organiseres med fleksible merkelapper per årgang.
 
 «Drikk én» velger én tilgjengelig flaske og kjører en D1-batch med:
 

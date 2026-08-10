@@ -44,7 +44,6 @@ import PurchaseFields, {
 } from "./PurchaseFields";
 
 type ScanIntent = "add" | "out";
-type ScrewCapChoice = "unknown" | "yes" | "no";
 type ScanWine = {
   vintageId: string;
   name: string;
@@ -76,7 +75,6 @@ type KnownLookup = {
     vintage: string;
     drinkStart: string | null;
     drinkEnd: string | null;
-    screwCap: boolean | null;
     availableCount: number;
   }>;
 };
@@ -145,7 +143,6 @@ type WineForm = PurchaseDetails & {
   grapes: string;
   vintage: string;
   count: number;
-  screwCap: ScrewCapChoice;
   drinkStart: string;
   drinkEnd: string;
 };
@@ -248,7 +245,6 @@ function emptyForm(): WineForm {
     grapes: "",
     vintage: String(new Date().getFullYear()),
     count: 1,
-    screwCap: "unknown",
     drinkStart: "",
     drinkEnd: "",
     ...defaultPurchaseDetails(),
@@ -276,7 +272,6 @@ function formFromCandidate(candidate: WineCandidate): WineForm {
     grapes: candidate.grapes.join(", "),
     vintage: candidate.vintageYear ? String(candidate.vintageYear) : "Ukjent",
     count: 1,
-    screwCap: "unknown",
     drinkStart: candidate.drinkFromYear ? `${candidate.drinkFromYear}-01` : "",
     drinkEnd: candidate.drinkToYear ? `${candidate.drinkToYear}-12` : "",
     ...defaultPurchaseDetails(),
@@ -296,7 +291,6 @@ function identificationFields(form: WineForm): string {
     region: form.region,
     grapes: form.grapes,
     vintage: form.vintage,
-    screwCap: form.screwCap,
     drinkStart: form.drinkStart,
     drinkEnd: form.drinkEnd,
   });
@@ -857,7 +851,6 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
           <label>Region<input value={form.region} onChange={(event) => setForm({ ...form, region: event.target.value })} /></label>
           <label className="full-field">Druer<input value={form.grapes} onChange={(event) => setForm({ ...form, grapes: event.target.value })} /></label>
           <label>Årgang<input inputMode="numeric" value={form.vintage} onChange={(event) => setForm({ ...form, vintage: event.target.value.replace(/[^\dA-Za-zæøåÆØÅ.]/g, "").slice(0, 7) })} /></label>
-          <label>Lukking<select value={form.screwCap} onChange={(event) => setForm({ ...form, screwCap: event.target.value as ScrewCapChoice })}><option value="unknown">Ikke oppgitt</option><option value="yes">Skrukork</option><option value="no">Ikke skrukork</option></select></label>
           <div className="quantity-field"><span className="field-label">Antall flasker</span><span className="inline-quantity"><button type="button" onClick={() => setForm({ ...form, count: Math.max(1, form.count - 1) })} aria-label="Reduser antall"><Minus /></button><b>{form.count}</b><button type="button" onClick={() => setForm({ ...form, count: Math.min(99, form.count + 1) })} aria-label="Øk antall"><Plus /></button></span></div>
           <PurchaseFields
             purchaseDate={form.purchaseDate}

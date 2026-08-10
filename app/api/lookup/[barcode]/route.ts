@@ -227,7 +227,7 @@ export async function GET(request: Request, context: { params: Promise<{ barcode
 
     if (product) {
       const vintages = await database.prepare(`SELECT v.id AS vintageId, v.vintage_label AS vintage,
-        v.drink_start AS drinkStart, v.drink_end AS drinkEnd, v.screw_cap AS screwCap,
+        v.drink_start AS drinkStart, v.drink_end AS drinkEnd,
         SUM(CASE WHEN b.status = 'available' THEN 1 ELSE 0 END) AS availableCount
         FROM wine_vintages v LEFT JOIN bottles b ON b.vintage_id = v.id AND b.cellar_id = ?
         WHERE v.product_id = ? GROUP BY v.id ORDER BY v.drink_end ASC, v.vintage_label DESC`)
@@ -242,7 +242,6 @@ export async function GET(request: Request, context: { params: Promise<{ barcode
         },
         vintages: (vintages.results ?? []).map((vintage) => ({
           ...vintage,
-          screwCap: vintage.screwCap == null ? null : Boolean(vintage.screwCap),
           availableCount: Number(vintage.availableCount ?? 0),
         })),
       });

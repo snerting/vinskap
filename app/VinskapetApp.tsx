@@ -72,8 +72,6 @@ type Tab = "home" | "wines" | "scan" | "profile";
 type InventoryTab = "available" | "consumed";
 type Theme = "light" | "dark";
 type WineSort = "priority" | "drinkEnd" | "name" | "producer" | "country" | "region" | "grape" | "type" | "vintageDesc" | "vintageAsc" | "countDesc" | "recent";
-type ScrewCapChoice = "unknown" | "yes" | "no";
-type ScrewCapFilter = "all" | ScrewCapChoice;
 type BottleRemovalReason = "given_away" | "broken" | "other";
 
 interface BeforeInstallPromptEvent extends Event {
@@ -119,7 +117,6 @@ type Wine = {
   drinkConfidence: string;
   drinkExplanation: string | null;
   drinkWindowManual: boolean;
-  screwCap: boolean | null;
   foodPairings: FoodPairing[];
   servingStyle: ServingStyle;
   servingAdvice: string | null;
@@ -199,14 +196,6 @@ const wineTypeCopy: Record<string, string> = {
 };
 
 const ratingCopy = ["", "Ikke min stil", "Helt grei", "God", "Veldig god", "En favoritt"];
-
-function screwCapChoice(value: boolean | null): ScrewCapChoice {
-  return value == null ? "unknown" : value ? "yes" : "no";
-}
-
-function screwCapLabel(value: boolean | null): string {
-  return value == null ? "Ikke oppgitt" : value ? "Skrukork" : "Ikke skrukork";
-}
 
 function foodPairingLabel(pairing: FoodPairing): string {
   return FOOD_PAIRING_OPTIONS.find((option) => option.value === pairing)?.label ?? pairing;
@@ -968,7 +957,6 @@ function InventoryScreen({ data, inventoryTab, setInventoryTab, onOpen, onOpenCo
   const [region, setRegion] = useState("all");
   const [grape, setGrape] = useState("all");
   const [tag, setTag] = useState("all");
-  const [screwCapFilter, setScrewCapFilter] = useState<ScrewCapFilter>("all");
   const [foodPairings, setFoodPairings] = useState<FoodPairing[]>([]);
   const [withoutFood, setWithoutFood] = useState(false);
   const [sort, setSort] = useState<WineSort>("priority");
@@ -989,14 +977,13 @@ function InventoryScreen({ data, inventoryTab, setInventoryTab, onOpen, onOpenCo
       .filter((wine) => region === "all" || wine.region === region)
       .filter((wine) => grape === "all" || wine.grapes.includes(grape))
       .filter((wine) => tag === "all" || wine.tagIds.includes(tag))
-      .filter((wine) => screwCapFilter === "all" || screwCapChoice(wine.screwCap) === screwCapFilter)
       .filter((wine) => status === "all" || getDrinkStatus(wine.drinkStart, wine.drinkEnd) === status)
       .filter((wine) => matchesFoodFilters(wine.foodPairings, wine.servingStyle, foodPairings, withoutFood))
       .sort((left, right) => compareWines(left, right, sort));
-  }, [availableWines, country, foodPairings, grape, query, region, screwCapFilter, sort, status, tag, type, withoutFood]);
+  }, [availableWines, country, foodPairings, grape, query, region, sort, status, tag, type, withoutFood]);
   const consumed = data.consumed.filter((item) => !query || `${item.name} ${item.producer ?? ""}`.toLowerCase().includes(query.toLowerCase()));
-  const hasActiveFilters = Boolean(query) || status !== "all" || type !== "all" || country !== "all" || region !== "all" || grape !== "all" || tag !== "all" || screwCapFilter !== "all" || foodPairings.length > 0 || withoutFood;
-  const resetFilters = () => { setQuery(""); setStatus("all"); setType("all"); setCountry("all"); setRegion("all"); setGrape("all"); setTag("all"); setScrewCapFilter("all"); setFoodPairings([]); setWithoutFood(false); };
+  const hasActiveFilters = Boolean(query) || status !== "all" || type !== "all" || country !== "all" || region !== "all" || grape !== "all" || tag !== "all" || foodPairings.length > 0 || withoutFood;
+  const resetFilters = () => { setQuery(""); setStatus("all"); setType("all"); setCountry("all"); setRegion("all"); setGrape("all"); setTag("all"); setFoodPairings([]); setWithoutFood(false); };
   const toggleFoodPairing = (pairing: FoodPairing) => setFoodPairings((current) => current.includes(pairing)
     ? current.filter((item) => item !== pairing)
     : [...current, pairing]);
@@ -1019,7 +1006,6 @@ function InventoryScreen({ data, inventoryTab, setInventoryTab, onOpen, onOpenCo
             <label>Region<select value={region} onChange={(event) => setRegion(event.target.value)}><option value="all">Alle regioner</option>{regions.map((item) => <option key={item} value={item}>{item}</option>)}</select><ChevronDown /></label>
             <label>Drue<select value={grape} onChange={(event) => setGrape(event.target.value)}><option value="all">Alle druer</option>{grapes.map((item) => <option key={item} value={item}>{item}</option>)}</select><ChevronDown /></label>
             <label>Merkelapp<select value={tag} onChange={(event) => setTag(event.target.value)}><option value="all">Alle merkelapper</option>{data.tags.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><ChevronDown /></label>
-            <label>Lukking<select value={screwCapFilter} onChange={(event) => setScrewCapFilter(event.target.value as ScrewCapFilter)}><option value="all">Alle lukkinger</option><option value="yes">Skrukork</option><option value="no">Ikke skrukork</option><option value="unknown">Ikke oppgitt</option></select><ChevronDown /></label>
             <label>Sorter<select value={sort} onChange={(event) => setSort(event.target.value as WineSort)}><option value="priority">Anbefalt rekkefølge</option><option value="drinkEnd">Siste drikkeår</option><option value="name">Navn A–Å</option><option value="producer">Produsent A–Å</option><option value="country">Land A–Å</option><option value="region">Region A–Å</option><option value="grape">Drue A–Å</option><option value="type">Vintype A–Å</option><option value="vintageDesc">Årgang – nyeste først</option><option value="vintageAsc">Årgang – eldste først</option><option value="countDesc">Flest flasker</option><option value="recent">Nylig registrert</option></select><ChevronDown /></label>
           </div>
           {(availableFoodOptions.length > 0 || availableWines.some((wine) => wine.servingStyle === "without_food" || wine.servingStyle === "with_or_without_food")) && <fieldset className="food-filter">
@@ -1311,7 +1297,7 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
   const [tagError, setTagError] = useState<string | null>(null);
   const addFormRef = useRef<HTMLFormElement | null>(null);
   const removeFormRef = useRef<HTMLFormElement | null>(null);
-  const [form, setForm] = useState({ name: wine.name, producer: wine.producer ?? "", wineType: wine.wineType, country: wine.country ?? "", region: wine.region ?? "", grapes: wine.grapes.join(", "), screwCap: screwCapChoice(wine.screwCap), drinkStart: wine.drinkStart ?? "", drinkEnd: wine.drinkEnd ?? "" });
+  const [form, setForm] = useState({ name: wine.name, producer: wine.producer ?? "", wineType: wine.wineType, country: wine.country ?? "", region: wine.region ?? "", grapes: wine.grapes.join(", "), drinkStart: wine.drinkStart ?? "", drinkEnd: wine.drinkEnd ?? "" });
   useEffect(() => {
     const panel = showAddForm ? addFormRef.current : showRemoveForm ? removeFormRef.current : null;
     if (!panel) return;
@@ -1463,7 +1449,7 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
         </div>
         {imageError && <p className="form-error" role="alert"><AlertTriangle />{imageError}</p>}
       </section>
-      {editing ? <form className="edit-form" onSubmit={save}><div className="form-grid"><label>Navn<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required /></label><label>Produsent<input value={form.producer} onChange={(event) => setForm({ ...form, producer: event.target.value })} /></label><label>Vintype<select value={form.wineType} onChange={(event) => setForm({ ...form, wineType: event.target.value })}>{Object.entries(wineTypeCopy).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Lukking<select value={form.screwCap} onChange={(event) => setForm({ ...form, screwCap: event.target.value as ScrewCapChoice })}><option value="unknown">Ikke oppgitt</option><option value="yes">Skrukork</option><option value="no">Ikke skrukork</option></select></label><label>Land<input value={form.country} onChange={(event) => setForm({ ...form, country: event.target.value })} /></label><label>Region<input value={form.region} onChange={(event) => setForm({ ...form, region: event.target.value })} /></label><label>Druer<input value={form.grapes} onChange={(event) => setForm({ ...form, grapes: event.target.value })} /></label><label>Drikk fra<input type="month" value={form.drinkStart} onChange={(event) => setForm({ ...form, drinkStart: event.target.value })} /></label><label>Drikk til<input type="month" value={form.drinkEnd} onChange={(event) => setForm({ ...form, drinkEnd: event.target.value })} /></label></div><div className="button-row"><button type="button" className="secondary-button" onClick={() => setEditing(false)}>Avbryt</button><button className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Check />} Lagre endringer</button></div></form> : <>
+      {editing ? <form className="edit-form" onSubmit={save}><div className="form-grid"><label>Navn<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required /></label><label>Produsent<input value={form.producer} onChange={(event) => setForm({ ...form, producer: event.target.value })} /></label><label>Vintype<select value={form.wineType} onChange={(event) => setForm({ ...form, wineType: event.target.value })}>{Object.entries(wineTypeCopy).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Land<input value={form.country} onChange={(event) => setForm({ ...form, country: event.target.value })} /></label><label>Region<input value={form.region} onChange={(event) => setForm({ ...form, region: event.target.value })} /></label><label>Druer<input value={form.grapes} onChange={(event) => setForm({ ...form, grapes: event.target.value })} /></label><label>Drikk fra<input type="month" value={form.drinkStart} onChange={(event) => setForm({ ...form, drinkStart: event.target.value })} /></label><label>Drikk til<input type="month" value={form.drinkEnd} onChange={(event) => setForm({ ...form, drinkEnd: event.target.value })} /></label></div><div className="button-row"><button type="button" className="secondary-button" onClick={() => setEditing(false)}>Avbryt</button><button className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Check />} Lagre endringer</button></div></form> : <>
         <div className="detail-facts"><div><CalendarRange /><span><small>Anbefalt periode</small><b>{drinkWindow(wine)}</b></span></div><div><MapPin /><span><small>Opprinnelse</small><b>{[wine.region, wine.country].filter(Boolean).join(", ") || "Ikke oppgitt"}</b></span></div><div><Grape /><span><small>Druer</small><b>{wine.grapes.join(", ") || "Ikke oppgitt"}</b></span></div></div>
         {consumption && <ConsumptionReview item={consumption} onRate={() => onRate(consumption)} />}
         {hasWineProfile && <section className="detail-section wine-profile-section" aria-labelledby="wine-profile-heading">
@@ -1488,7 +1474,6 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
             <div className="detail-more-heading detail-more-heading--record"><span className="eyebrow">Om vinen</span><h3>Registrerte opplysninger</h3></div>
             <dl className="wine-record-list">
               {publicBarcode && <div><dt>Strekkode</dt><dd>{publicBarcode}</dd></div>}
-              <div><dt>Lukking</dt><dd>{screwCapLabel(wine.screwCap)}</dd></div>
               <div><dt>Registrert totalt</dt><dd>{wine.totalCount} {wine.totalCount === 1 ? "flaske" : "flasker"}</dd></div>
               <div><dt>Drukket</dt><dd>{wine.consumedCount} {wine.consumedCount === 1 ? "flaske" : "flasker"}</dd></div>
               {removedCount > 0 && <div><dt>Fjernet</dt><dd>{removedCount} {removedCount === 1 ? "flaske" : "flasker"}</dd></div>}

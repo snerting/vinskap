@@ -97,7 +97,6 @@ export const wineVintages = sqliteTable(
     drinkConfidence: text("drink_confidence").notNull().default("low"),
     drinkExplanation: text("drink_explanation"),
     drinkWindowManual: integer("drink_window_manual", { mode: "boolean" }).notNull().default(false),
-    screwCap: integer("screw_cap", { mode: "boolean" }),
     foodPairingsJson: text("food_pairings_json").notNull().default("[]"),
     servingStyle: text("serving_style").notNull().default("unknown"),
     servingAdvice: text("serving_advice"),

@@ -65,7 +65,6 @@ const SCHEMA_STATEMENTS = [
     drink_confidence TEXT NOT NULL DEFAULT 'low',
     drink_explanation TEXT,
     drink_window_manual INTEGER NOT NULL DEFAULT 0,
-    screw_cap INTEGER,
     food_pairings_json TEXT NOT NULL DEFAULT '[]',
     serving_style TEXT NOT NULL DEFAULT 'unknown',
     serving_advice TEXT,
@@ -240,7 +239,6 @@ const SCHEMA_STATEMENTS = [
 let schemaPromise: Promise<void> | null = null;
 
 const VINTAGE_PROFILE_COLUMNS = [
-  ["screw_cap", "ALTER TABLE wine_vintages ADD COLUMN screw_cap INTEGER"],
   ["food_pairings_json", "ALTER TABLE wine_vintages ADD COLUMN food_pairings_json TEXT NOT NULL DEFAULT '[]'"],
   ["serving_style", "ALTER TABLE wine_vintages ADD COLUMN serving_style TEXT NOT NULL DEFAULT 'unknown'"],
   ["serving_advice", "ALTER TABLE wine_vintages ADD COLUMN serving_advice TEXT"],
@@ -316,15 +314,12 @@ export async function seedDemoCellar(database: D1Database, userId: string): Prom
   const profileStatements = () => vintageProfiles.map((profile) => database.prepare(`UPDATE wine_vintages
     SET food_pairings_json = ?, serving_style = ?, serving_advice = ?, aromas_json = ?, flavors_json = ?, tasting_note = ?
     WHERE id = ?`).bind(profile[1], profile[2], profile[3], profile[4], profile[5], profile[6], profile[0]));
-  const demoClosures = [
-    ["demo-vintage-1", 0],
-    ["demo-vintage-2", 1],
-    ["demo-vintage-3", 0],
-    ["demo-vintage-4", 0],
-  ] as const;
-  const closureStatements = () => demoClosures.map(([vintageId, screwCap]) => database.prepare(
-    "UPDATE wine_vintages SET screw_cap = ? WHERE id = ?",
-  ).bind(screwCap, vintageId));
+  const screwCapTagStatements = () => [
+    database.prepare("INSERT OR IGNORE INTO tags (id, cellar_id, name, color) VALUES ('demo-tag-3', ?, 'Skrukork', 'burgundy')").bind(cellarId),
+    database.prepare(`INSERT OR IGNORE INTO wine_tags (vintage_id, tag_id)
+      SELECT 'demo-vintage-2', id FROM tags
+      WHERE cellar_id = ? AND name = 'Skrukork' COLLATE NOCASE LIMIT 1`).bind(cellarId),
+  ];
   const exists = await database
     .prepare("SELECT 1 AS found FROM memberships WHERE user_id = ? LIMIT 1")
     .bind(userId)
@@ -336,7 +331,7 @@ export async function seedDemoCellar(database: D1Database, userId: string): Prom
       database.prepare("UPDATE wine_products SET barcode = '7090057530035' WHERE id = 'demo-product-3'"),
       database.prepare("UPDATE wine_products SET barcode = '7090057530042' WHERE id = 'demo-product-4'"),
       ...profileStatements(),
-      ...closureStatements(),
+      ...screwCapTagStatements(),
     ]);
     return;
   }
@@ -374,7 +369,6 @@ export async function seedDemoCellar(database: D1Database, userId: string): Prom
     );
   }
   statements.push(...profileStatements());
-  statements.push(...closureStatements());
 
   const bottleCounts = [3, 2, 1, 1];
   bottleCounts.forEach((count, vintageIndex) => {
@@ -391,6 +385,7 @@ export async function seedDemoCellar(database: D1Database, userId: string): Prom
     database.prepare("INSERT OR IGNORE INTO tags (id, cellar_id, name, color) VALUES ('demo-tag-2', ?, 'God til hvit fisk', 'gold')").bind(cellarId),
     database.prepare("INSERT OR IGNORE INTO wine_tags (vintage_id, tag_id) VALUES ('demo-vintage-2', 'demo-tag-2')"),
     database.prepare("INSERT OR IGNORE INTO wine_tags (vintage_id, tag_id) VALUES ('demo-vintage-1', 'demo-tag-1')"),
+    ...screwCapTagStatements(),
   );
 
   await database.batch(statements);

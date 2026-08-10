@@ -59,13 +59,6 @@ function allowedWineType(value: unknown): string {
     : "other";
 }
 
-function screwCapValue(value: unknown): number | null {
-  if (value == null || value === "" || value === "unknown") return null;
-  if (value === true || value === 1 || value === "yes" || value === "true") return 1;
-  if (value === false || value === 0 || value === "no" || value === "false") return 0;
-  fail("Velg en gyldig type lukking.");
-}
-
 async function ownedFrontImageUrl(
   database: D1Database,
   imageId: string,
@@ -180,7 +173,6 @@ export async function POST(request: Request) {
       const country = text(body.country, 80) || null;
       const region = text(body.region, 100) || null;
       const grapes = parseStringList(body.grapes);
-      const screwCap = screwCapValue(body.screwCap);
       const overviewImageId = text(body.overviewImageId, 80);
       const imageUrl = overviewImageId
         ? await ownedFrontImageUrl(database, overviewImageId, cellarId, user.userId)
@@ -288,10 +280,10 @@ export async function POST(request: Request) {
         const vintageId = crypto.randomUUID();
         await database.prepare(`INSERT OR IGNORE INTO wine_vintages
           (id, product_id, vintage_label, drink_start, drink_end, drink_source, drink_confidence, drink_explanation,
-            drink_window_manual, screw_cap, food_pairings_json, serving_style, serving_advice, aromas_json, flavors_json, tasting_note,
+            drink_window_manual, food_pairings_json, serving_style, serving_advice, aromas_json, flavors_json, tasting_note,
             storage_advice, storage_temperature_min_c, storage_temperature_max_c,
             serving_temperature_min_c, serving_temperature_max_c, profile_source)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
           .bind(
             vintageId,
             product.id,
@@ -304,7 +296,6 @@ export async function POST(request: Request) {
               ? candidateReasons || "Kildebelagt intervall fra den bekreftede etikettanalysen."
               : isManual ? "Perioden er satt av et medlem i vinskapet." : estimate.explanation,
             isManual && !usesCandidateWindow ? 1 : 0,
-            screwCap,
             JSON.stringify(foodPairings),
             servingStyle,
             servingAdvice,
@@ -372,7 +363,6 @@ export async function POST(request: Request) {
             JSON.stringify({
               name, producer, wineType, country, region, grapes, vintage,
               drinkStart: month(body.drinkStart), drinkEnd: month(body.drinkEnd),
-              screwCap: screwCap == null ? null : Boolean(screwCap),
               foodPairings, servingStyle, servingAdvice, aromas, flavors, tastingNote,
               storageAdvice, storageTemperatureC: storageTemperature, servingTemperatureC: servingTemperature,
             }),
@@ -632,7 +622,7 @@ export async function POST(request: Request) {
             cellarId,
           ),
         database.prepare(`UPDATE wine_vintages SET drink_start = ?, drink_end = ?, drink_source = ?,
-          drink_confidence = ?, drink_explanation = ?, drink_window_manual = ?, screw_cap = ?, updated_at = CURRENT_TIMESTAMP
+          drink_confidence = ?, drink_explanation = ?, drink_window_manual = ?, updated_at = CURRENT_TIMESTAMP
           WHERE id = ?`)
           .bind(
             start,
@@ -641,7 +631,6 @@ export async function POST(request: Request) {
             start && end ? "high" : "low",
             start && end ? "Perioden er satt av et medlem i vinskapet." : "Det finnes ikke nok informasjon til å beregne en periode.",
             start && end ? 1 : 0,
-            screwCapValue(body.screwCap),
             vintageId,
           ),
       ]);

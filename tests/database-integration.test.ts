@@ -103,21 +103,30 @@ test("wine vintages persist searchable food pairings, sensory profiles and tempe
   db.close();
 });
 
-test("wine vintages persist and filter tri-state screw-cap information", async () => {
-  const db = await database();
-  db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A')");
-  db.run("INSERT INTO cellars (id,name,created_by) VALUES ('c1','A sitt','u1')");
-  db.run("INSERT INTO wine_products (id,cellar_id,barcode,name) VALUES ('p1','c1','7090057530011','Vin A')");
+test("screw-cap migration converts positive values to labels and removes the column", async () => {
+  const db = await database("0008_sturdy_misty_knight.sql");
+  db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A'),('u2','b@example.no','B')");
+  db.run("INSERT INTO cellars (id,name,created_by) VALUES ('c1','A sitt','u1'),('c2','B sitt','u2')");
+  db.run(`INSERT INTO wine_products (id,cellar_id,barcode,name)
+    VALUES ('p1','c1','7090057530011','Vin A'),('p2','c2','7090057530028','Vin B')`);
   db.run(`INSERT INTO wine_vintages (id,product_id,vintage_label,screw_cap)
-    VALUES ('v-yes','p1','2023',1),('v-no','p1','2022',0),('v-unknown','p1','2021',NULL)`);
+    VALUES ('v-yes-existing','p1','2023',1),('v-no','p1','2022',0),('v-unknown','p1','2021',NULL),('v-yes-new','p2','2020',1)`);
+  db.run("INSERT INTO tags (id,cellar_id,name) VALUES ('existing-screw-cap','c1','Skrukork')");
 
+  await applyMigration(db, "0009_fearless_mordo.sql");
+
+  const columns = db.exec("PRAGMA table_info(wine_vintages)")[0].values.map((row) => row[1]);
+  assert.equal(columns.includes("screw_cap"), false);
   assert.deepEqual(
-    db.exec("SELECT id,screw_cap FROM wine_vintages ORDER BY vintage_label DESC")[0].values,
-    [["v-yes", 1], ["v-no", 0], ["v-unknown", null]],
+    db.exec(`SELECT p.cellar_id, v.id, t.name
+      FROM wine_tags wt
+      JOIN wine_vintages v ON v.id = wt.vintage_id
+      JOIN wine_products p ON p.id = v.product_id
+      JOIN tags t ON t.id = wt.tag_id
+      ORDER BY p.cellar_id`)[0].values,
+    [["c1", "v-yes-existing", "Skrukork"], ["c2", "v-yes-new", "Skrukork"]],
   );
-  assert.deepEqual(db.exec("SELECT id FROM wine_vintages WHERE screw_cap = 1")[0].values, [["v-yes"]]);
-  assert.deepEqual(db.exec("SELECT id FROM wine_vintages WHERE screw_cap = 0")[0].values, [["v-no"]]);
-  assert.deepEqual(db.exec("SELECT id FROM wine_vintages WHERE screw_cap IS NULL")[0].values, [["v-unknown"]]);
+  assert.deepEqual(db.exec("SELECT cellar_id, COUNT(*) FROM tags GROUP BY cellar_id ORDER BY cellar_id")[0].values, [["c1", 1], ["c2", 1]]);
   db.close();
 });
 
