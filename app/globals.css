@@ -487,12 +487,21 @@ select { appearance: none; padding-right: 36px; }
 .detail-more-heading--record { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
 .bottle-info-list { display: grid; gap: 9px; }
 .bottle-info-card { padding: 12px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); }
-.bottle-info-card > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
-.bottle-info-card > div small { color: var(--wine); font-weight: 800; }
+.bottle-info-card__heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.bottle-info-card__heading > span { display: grid; gap: 2px; }
+.bottle-info-card__heading small { color: var(--wine); font-weight: 800; }
+.bottle-price-edit-button { min-height: 38px; padding-inline: 8px; font-size: .76rem; white-space: nowrap; }
+.bottle-price-edit-button svg { width: 15px; }
 .bottle-info-card dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
 .bottle-info-card dl > div, .wine-record-list > div { display: grid; gap: 3px; }
 .bottle-info-card dt, .wine-record-list dt { color: var(--muted); font-size: .68rem; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; }
 .bottle-info-card dd, .wine-record-list dd { margin: 0; font-size: .8rem; font-weight: 700; overflow-wrap: anywhere; }
+.bottle-price-form { display: grid; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.bottle-price-form > label { font-size: .76rem; }
+.bottle-price-form__controls { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
+.bottle-price-form__controls .primary-button, .bottle-price-form__controls .text-button { min-height: 48px; }
+.bottle-price-form__hint { color: var(--muted); font-size: .7rem; line-height: 1.4; }
+.bottle-price-form .purchase-fields__error { margin-top: 0; }
 .detail-more-empty { margin: 0; color: var(--muted); font-size: .84rem; }
 .wine-record-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; }
 .wine-record-list > div { padding: 10px; border-radius: 11px; background: var(--surface); }
@@ -1000,6 +1009,8 @@ select { appearance: none; padding-right: 36px; }
   .wine-profile-section { margin-inline: 14px; }
   .detail-more-panel { padding: 14px; }
   .bottle-info-card dl, .wine-record-list { grid-template-columns: 1fr; }
+  .bottle-price-form__controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bottle-price-form__controls .price-input { grid-column: 1 / -1; }
 }
 
 @media (prefers-color-scheme: dark) {

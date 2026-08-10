@@ -10,6 +10,7 @@ function list<T>(result: D1Result<T>): T[] {
 }
 
 type AvailableBottleRow = {
+  bottleId: string;
   vintageId: string;
   purchaseDate: string;
   priceNokOre: number;
@@ -24,6 +25,7 @@ function groupAvailableBottles(result: D1Result<AvailableBottleRow>): Map<string
   for (const bottle of list(result)) {
     const current = grouped.get(bottle.vintageId) ?? [];
     current.push({
+      bottleId: bottle.bottleId,
       purchaseDate: bottle.purchaseDate,
       priceNokOre: Number(bottle.priceNokOre ?? 0),
       addedAt: bottle.addedAt,
@@ -131,7 +133,7 @@ export async function GET(request: Request) {
           SUM(CASE WHEN status = 'consumed' AND price_nok_ore = 0 THEN 1 ELSE 0 END) AS consumedUnpricedCount
         FROM bottles WHERE cellar_id = ?`).bind(cellar.id),
       database.prepare(`SELECT
-          b.vintage_id AS vintageId, b.purchase_date AS purchaseDate,
+          b.id AS bottleId, b.vintage_id AS vintageId, b.purchase_date AS purchaseDate,
           b.price_nok_ore AS priceNokOre, b.added_at AS addedAt,
           u.display_name AS addedBy
         FROM bottles b

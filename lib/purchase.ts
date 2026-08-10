@@ -51,3 +51,10 @@ export function parsePurchasePriceOre(value: unknown): number | null {
 export function isValidPurchasePrice(value: string): boolean {
   return value.trim() === "" || parsePurchasePriceOre(value) !== null;
 }
+
+export function formatPurchasePriceInput(priceNokOre: number): string {
+  if (!Number.isInteger(priceNokOre) || priceNokOre <= 0 || priceNokOre > MAX_PURCHASE_PRICE_ORE) return "";
+  const kroner = Math.floor(priceNokOre / 100);
+  const ore = String(priceNokOre % 100).padStart(2, "0");
+  return `${kroner},${ore}`;
+}

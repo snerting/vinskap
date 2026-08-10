@@ -46,6 +46,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Image from "next/image";
 import { prepareLabelImage } from "@/lib/image-quality";
+import { formatPurchasePriceInput, isPartialPurchasePrice, isValidPurchasePrice } from "@/lib/purchase";
 import { compareDrinkPriority, getDrinkStatus, type DrinkStatus } from "@/lib/wine-logic";
 import {
   buildAccountingTimeline,
@@ -83,7 +84,7 @@ type AppUser = { id: string; email: string; displayName: string; isDemo: boolean
 type Cellar = { id: string; name: string; createdBy: string; membershipRole: string; role: string; joinedAt: string };
 type Member = { id: string; email: string; displayName: string; joinedAt: string };
 type Tag = { id: string; name: string; color: string; wineCount: number };
-type AvailableBottle = { purchaseDate: string; priceNokOre: number; addedAt: string; addedBy: string };
+type AvailableBottle = { bottleId: string; purchaseDate: string; priceNokOre: number; addedAt: string; addedBy: string };
 type UnpricedBottle = {
   bottleId: string;
   status: "available" | "consumed";
@@ -1082,6 +1083,63 @@ function AccountingChart({ points }: { points: AccountingPoint[] }) {
   );
 }
 
+function BottleInfoCard({ bottle, index, action, refresh }: { bottle: AvailableBottle; index: number; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void> }) {
+  const initialPrice = formatPurchasePriceInput(bottle.priceNokOre);
+  const [editing, setEditing] = useState(false);
+  const [price, setPrice] = useState(initialPrice);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inputId = `bottle-price-${bottle.bottleId}`;
+  const hintId = `${inputId}-hint`;
+  const errorId = `${inputId}-error`;
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!isValidPurchasePrice(price)) {
+      setError("Skriv en positiv pris med maks fem sifre og to desimaler, eller la feltet stå tomt.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await action<{ priceNokOre: number }>({ action: "updateBottlePrice", bottleId: bottle.bottleId, purchasePrice: price });
+      setPrice(formatPurchasePriceInput(result.priceNokOre));
+      await refresh(true);
+      setEditing(false);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Prisen kunne ikke lagres.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancel = () => {
+    setPrice(initialPrice);
+    setError(null);
+    setEditing(false);
+  };
+
+  return (
+    <article className="bottle-info-card">
+      <div className="bottle-info-card__heading">
+        <span><b>Flaske {index + 1}</b><small>{displayPrice(bottle.priceNokOre)}</small></span>
+        {!editing && <button className="text-button bottle-price-edit-button" type="button" onClick={() => setEditing(true)} aria-label={`Rediger pris for flaske ${index + 1}`}><Pencil aria-hidden="true" /> Rediger pris</button>}
+      </div>
+      <dl><div><dt>Kjøpt</dt><dd>{displayDate(bottle.purchaseDate)}</dd></div><div><dt>Lagt til</dt><dd>{displayDate(bottle.addedAt)} av {bottle.addedBy}</dd></div></dl>
+      {editing && <form className="bottle-price-form" onSubmit={save}>
+        <label htmlFor={inputId}>Pris per flaske (NOK)</label>
+        <div className="bottle-price-form__controls">
+          <span className="price-input"><input id={inputId} inputMode="decimal" value={price} onChange={(event) => { const next = event.target.value; if (isPartialPurchasePrice(next)) { setPrice(next); setError(null); } }} placeholder="0,00" aria-invalid={Boolean(error)} aria-describedby={`${hintId}${error ? ` ${errorId}` : ""}`} /><span>kr</span></span>
+          <button className="text-button" type="button" onClick={cancel} disabled={busy}>Avbryt</button>
+          <button className="primary-button" disabled={busy || price === initialPrice}>{busy ? <LoaderCircle className="spin" /> : <Check />} Lagre</button>
+        </div>
+        <small className="bottle-price-form__hint" id={hintId}>La feltet stå tomt for å fjerne registrert pris.</small>
+        {error && <p className="purchase-fields__error" id={errorId} role="alert">{error}</p>}
+      </form>}
+    </article>
+  );
+}
+
 function UnpricedBottleRow({ bottle, action, refresh }: { bottle: UnpricedBottle; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void> }) {
   const [price, setPrice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1470,7 +1528,7 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
           <button className="detail-more-toggle" type="button" aria-expanded={showMoreInfo} aria-controls="wine-more-info" onClick={() => setShowMoreInfo((current) => !current)}><span><Info aria-hidden="true" /><span><b>Mer info</b><small>Kjøp, pris og registrerte opplysninger</small></span></span><ChevronDown className={showMoreInfo ? "open" : ""} aria-hidden="true" /></button>
           {showMoreInfo && <section className="detail-more-panel" id="wine-more-info" aria-label="Mer informasjon om vinen">
             <div className="detail-more-heading"><span className="eyebrow">Flaskene på lager</span><h3>Kjøp og pris</h3></div>
-            {wine.availableBottles?.length ? <div className="bottle-info-list">{wine.availableBottles.map((bottle, index) => <article className="bottle-info-card" key={`${bottle.addedAt}-${bottle.purchaseDate}-${index}`}><div><b>Flaske {index + 1}</b><small>{displayPrice(bottle.priceNokOre)}</small></div><dl><div><dt>Kjøpt</dt><dd>{displayDate(bottle.purchaseDate)}</dd></div><div><dt>Lagt til</dt><dd>{displayDate(bottle.addedAt)} av {bottle.addedBy}</dd></div></dl></article>)}</div> : <p className="detail-more-empty">Ingen kjøpsopplysninger er registrert for flaskene på lager.</p>}
+            {wine.availableBottles?.length ? <div className="bottle-info-list">{wine.availableBottles.map((bottle, index) => <BottleInfoCard bottle={bottle} index={index} action={action} refresh={refresh} key={bottle.bottleId} />)}</div> : <p className="detail-more-empty">Ingen kjøpsopplysninger er registrert for flaskene på lager.</p>}
             <div className="detail-more-heading detail-more-heading--record"><span className="eyebrow">Om vinen</span><h3>Registrerte opplysninger</h3></div>
             <dl className="wine-record-list">
               {publicBarcode && <div><dt>Strekkode</dt><dd>{publicBarcode}</dd></div>}

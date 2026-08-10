@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  formatPurchasePriceInput,
   isPartialPurchasePrice,
   isValidPurchaseDate,
   isValidPurchasePrice,
@@ -8,6 +9,13 @@ import {
   todayInTimeZone,
   todayInputDate,
 } from "../lib/purchase";
+
+test("stored purchase prices format for editing and round-trip to exact ore", () => {
+  for (const [ore, input] of [[0, ""], [100, "1,00"], [34_990, "349,90"], [9_999_999, "99999,99"]] as const) {
+    assert.equal(formatPurchasePriceInput(ore), input);
+    assert.equal(parsePurchasePriceOre(input), ore);
+  }
+});
 
 test("purchase price converts exact NOK text to integer øre", () => {
   assert.equal(parsePurchasePriceOre(""), 0);

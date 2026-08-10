@@ -254,7 +254,7 @@ test("available bottle details stay scoped to the selected cellar", async () => 
            ('b-mismatched-vintage','c1','v2','available','u1','2026-08-06 10:00:00','2026-08-06',59990)`);
 
   const rows = db.exec(`SELECT
-      b.vintage_id AS vintageId, b.purchase_date AS purchaseDate,
+      b.id AS bottleId, b.vintage_id AS vintageId, b.purchase_date AS purchaseDate,
       b.price_nok_ore AS priceNokOre, b.added_at AS addedAt,
       u.display_name AS addedBy
     FROM bottles b
@@ -265,8 +265,17 @@ test("available bottle details stay scoped to the selected cellar", async () => 
     ORDER BY b.vintage_id ASC, b.purchase_date DESC, b.added_at DESC, b.id DESC`)[0].values;
 
   assert.deepEqual(rows, [
-    ["v1", "2026-08-02", 34990, "2026-08-03 10:00:00", "Bjørn"],
-    ["v1", "2026-07-01", 29990, "2026-08-01 10:00:00", "Ada"],
+    ["b-new", "v1", "2026-08-02", 34990, "2026-08-03 10:00:00", "Bjørn"],
+    ["b-old", "v1", "2026-07-01", 29990, "2026-08-01 10:00:00", "Ada"],
+  ]);
+
+  db.run(`UPDATE bottles SET price_nok_ore = 42550
+    WHERE id = 'b-new' AND cellar_id = 'c1' AND status IN ('available', 'consumed')`);
+  assert.deepEqual(db.exec(`SELECT id, price_nok_ore FROM bottles
+    WHERE id IN ('b-new', 'b-old', 'b-other-cellar') ORDER BY id`)[0].values, [
+    ["b-new", 42550],
+    ["b-old", 29990],
+    ["b-other-cellar", 49990],
   ]);
   db.close();
 });
