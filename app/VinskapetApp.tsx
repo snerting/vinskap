@@ -948,7 +948,7 @@ function HomeScreen({ data, onScan, onOpen, onDrink }: { data: AppData; onScan: 
         <div className="recent-row">
           {recent.map((wine) => (
             <button className="recent-card" key={wine.vintageId} onClick={() => onOpen(wine)}>
-              <WineArtwork wine={wine} /><span><b>{wine.name}</b><small>{wine.vintage} · {wine.availableCount} fl.</small></span><ChevronRight aria-hidden="true" />
+              <WineArtwork wine={wine} size="small" /><span><b>{wine.name}</b><small>{wine.vintage} · {wine.availableCount} fl.</small></span><ChevronRight aria-hidden="true" />
             </button>
           ))}
         </div>
