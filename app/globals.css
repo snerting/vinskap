@@ -796,9 +796,15 @@ select { appearance: none; padding-right: 36px; }
 .extra-image > button { position: static; background: transparent; color: var(--muted); }
 .extra-image .quality-feedback, .extra-image .quality-ok { grid-column: 1 / -1; margin: 2px; }
 .label-actions, .candidate-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; }
+.analysis-progress > svg { width: 46px; height: 46px; margin: 0 auto 18px; color: var(--wine); }
 .analysis-progress ul { display: grid; width: min(430px, 100%); gap: 9px; margin: 4px auto 0; padding: 14px; border-radius: 14px; background: var(--paper); text-align: left; list-style: none; }
 .analysis-progress li { display: flex; align-items: center; gap: 9px; color: var(--muted); }
 .analysis-progress li svg { width: 17px; color: #4c815b; }
+.analysis-progress li.analysis-progress__active { color: var(--ink); }
+.analysis-progress li.analysis-progress__active svg { color: var(--wine); }
+.analysis-progress li.analysis-progress__activity { margin-top: 3px; padding-top: 11px; border-top: 1px solid var(--line); color: var(--ink); font-size: .8rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.analysis-progress__pulse { width: 9px; height: 9px; border-radius: 50%; background: var(--wine); box-shadow: 0 0 0 0 color-mix(in srgb, var(--wine) 45%, transparent); animation: activity-pulse 1.8s ease-out infinite; }
+@keyframes activity-pulse { 70%, 100% { box-shadow: 0 0 0 8px transparent; } }
 .candidate-results { display: grid; gap: 14px; }
 .inventory-match-screen, .outcome-screen { padding: 22px; }
 .inventory-match-screen > header { max-width: 570px; margin: 0 auto 18px; text-align: center; }
