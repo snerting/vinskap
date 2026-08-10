@@ -18,7 +18,6 @@ export async function generateMetadata(): Promise<Metadata> {
     title: "Vinskapet – mindre vinsvinn, bedre oversikt",
     description: "Et privat, delt vinskap som hjelper husstanden å registrere flasker og drikke dem til riktig tid.",
     applicationName: "Vinskapet",
-    manifest: "/manifest.webmanifest",
     appleWebApp: { capable: true, statusBarStyle: "default", title: "Vinskapet" },
     formatDetection: { telephone: false },
     icons: {
@@ -43,6 +42,9 @@ export async function generateMetadata(): Promise<Metadata> {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="nb">
+      <head>
+        <link rel="manifest" href="/manifest.webmanifest" />
+      </head>
       <body>{children}</body>
     </html>
   );

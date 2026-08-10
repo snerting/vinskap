@@ -21,7 +21,10 @@ test("server-renders the Vinskapet application shell", async () => {
   assert.match(html, /<html[^>]+lang="nb"/i);
   assert.match(html, /<title>Vinskapet/);
   assert.match(html, /Åpner vinskapet/);
-  assert.match(html, /manifest\.webmanifest/);
+  const head = html.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i)?.[1];
+  assert.ok(head, "expected a rendered document head");
+  assert.match(head, /<link rel="manifest" href="\/manifest\.webmanifest"\s*\/?>/i);
+  assert.equal(html.match(/<link\b[^>]*\brel="manifest"[^>]*>/gi)?.length, 1);
   assert.doesNotMatch(html, /codex-preview|Your site is taking shape|react-loading-skeleton/i);
 });
 
