@@ -66,10 +66,17 @@ export async function GET(request: Request) {
         consumed: [],
         tags: [],
         stats: { available: 0, consumed: 0 },
+        accounting: {
+          inventoryValueNokOre: 0,
+          consumedValueNokOre: 0,
+          inventoryUnpricedCount: 0,
+          consumedUnpricedCount: 0,
+          monthly: [],
+        },
       });
     }
 
-    const [membersResult, winesResult, consumedResult, tagsResult, statsResult, availableBottlesResult] = await database.batch([
+    const [membersResult, winesResult, consumedResult, tagsResult, statsResult, availableBottlesResult, accountingResult] = await database.batch([
       database.prepare(`SELECT u.id, u.email, u.display_name AS displayName, m.joined_at AS joinedAt
         FROM memberships m JOIN users u ON u.id = m.user_id
         WHERE m.cellar_id = ? ORDER BY m.joined_at ASC`).bind(cellar.id),
@@ -117,7 +124,11 @@ export async function GET(request: Request) {
         WHERE t.cellar_id = ? GROUP BY t.id ORDER BY t.name COLLATE NOCASE`).bind(cellar.id),
       database.prepare(`SELECT
           SUM(CASE WHEN status = 'available' THEN 1 ELSE 0 END) AS available,
-          SUM(CASE WHEN status = 'consumed' THEN 1 ELSE 0 END) AS consumed
+          SUM(CASE WHEN status = 'consumed' THEN 1 ELSE 0 END) AS consumed,
+          SUM(CASE WHEN status = 'available' THEN price_nok_ore ELSE 0 END) AS inventoryValueNokOre,
+          SUM(CASE WHEN status = 'consumed' THEN price_nok_ore ELSE 0 END) AS consumedValueNokOre,
+          SUM(CASE WHEN status = 'available' AND price_nok_ore = 0 THEN 1 ELSE 0 END) AS inventoryUnpricedCount,
+          SUM(CASE WHEN status = 'consumed' AND price_nok_ore = 0 THEN 1 ELSE 0 END) AS consumedUnpricedCount
         FROM bottles WHERE cellar_id = ?`).bind(cellar.id),
       database.prepare(`SELECT
           b.vintage_id AS vintageId, b.purchase_date AS purchaseDate,
@@ -130,6 +141,18 @@ export async function GET(request: Request) {
         WHERE b.cellar_id = ? AND p.cellar_id = ? AND b.status = 'available'
         ORDER BY b.vintage_id ASC, b.purchase_date DESC, b.added_at DESC, b.id DESC`)
         .bind(cellar.id, cellar.id),
+      database.prepare(`SELECT kind, month, SUM(valueNokOre) AS valueNokOre FROM (
+          SELECT 'added' AS kind, substr(purchase_date, 1, 7) AS month, price_nok_ore AS valueNokOre
+          FROM bottles WHERE cellar_id = ?
+          UNION ALL
+          SELECT 'consumed' AS kind, substr(c.consumed_at, 1, 7) AS month, b.price_nok_ore AS valueNokOre
+          FROM consumptions c JOIN bottles b ON b.id = c.bottle_id
+          WHERE c.cellar_id = ?
+          UNION ALL
+          SELECT 'removed' AS kind, substr(removed_at, 1, 7) AS month, price_nok_ore AS valueNokOre
+          FROM bottles WHERE cellar_id = ? AND status = 'removed' AND removed_at IS NOT NULL
+        ) WHERE month IS NOT NULL AND month <> '' GROUP BY kind, month ORDER BY month ASC, kind ASC`)
+        .bind(cellar.id, cellar.id, cellar.id),
     ]);
 
     const availableBottlesByVintage = groupAvailableBottles(
@@ -167,6 +190,17 @@ export async function GET(request: Request) {
       occasionTagsJson: undefined,
     }));
     const statsRow = list(statsResult as D1Result<Record<string, unknown>>)[0] ?? {};
+    const accountingByMonth = new Map<string, { month: string; addedValueNokOre: number; consumedValueNokOre: number; removedValueNokOre: number }>();
+    for (const row of list(accountingResult as D1Result<Record<string, unknown>>)) {
+      const month = String(row.month ?? "");
+      if (!/^\d{4}-\d{2}$/.test(month)) continue;
+      const item = accountingByMonth.get(month) ?? { month, addedValueNokOre: 0, consumedValueNokOre: 0, removedValueNokOre: 0 };
+      const value = Number(row.valueNokOre ?? 0);
+      if (row.kind === "added") item.addedValueNokOre = value;
+      if (row.kind === "consumed") item.consumedValueNokOre = value;
+      if (row.kind === "removed") item.removedValueNokOre = value;
+      accountingByMonth.set(month, item);
+    }
 
     return Response.json({
       user: { id: user.userId, email: user.email, displayName: user.displayName, isDemo: user.isDemo },
@@ -177,6 +211,13 @@ export async function GET(request: Request) {
       consumed,
       tags: list(tagsResult as D1Result<Record<string, unknown>>).map((tag) => ({ ...tag, wineCount: Number(tag.wineCount ?? 0) })),
       stats: { available: Number(statsRow.available ?? 0), consumed: Number(statsRow.consumed ?? 0) },
+      accounting: {
+        inventoryValueNokOre: Number(statsRow.inventoryValueNokOre ?? 0),
+        consumedValueNokOre: Number(statsRow.consumedValueNokOre ?? 0),
+        inventoryUnpricedCount: Number(statsRow.inventoryUnpricedCount ?? 0),
+        consumedUnpricedCount: Number(statsRow.consumedUnpricedCount ?? 0),
+        monthly: [...accountingByMonth.values()],
+      },
       syncedAt: new Date().toISOString(),
     });
   } catch (error) {

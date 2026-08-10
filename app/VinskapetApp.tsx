@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   CalendarRange,
   Camera,
+  ChartLine,
   Check,
   ChevronDown,
   ChevronRight,
@@ -39,12 +40,20 @@ import {
   Utensils,
   WifiOff,
   Wine as WineIcon,
+  WalletCards,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Image from "next/image";
 import { prepareLabelImage } from "@/lib/image-quality";
 import { compareDrinkPriority, getDrinkStatus, type DrinkStatus } from "@/lib/wine-logic";
+import {
+  buildAccountingTimeline,
+  filterAccountingTimeline,
+  type AccountingMonth,
+  type AccountingPeriod,
+  type AccountingPoint,
+} from "@/lib/wine-accounting";
 import {
   FOOD_PAIRING_OPTIONS,
   SERVING_STYLE_COPY,
@@ -146,6 +155,13 @@ type AppData = {
   consumed: Consumption[];
   tags: Tag[];
   stats: { available: number; consumed: number };
+  accounting: {
+    inventoryValueNokOre: number;
+    consumedValueNokOre: number;
+    inventoryUnpricedCount: number;
+    consumedUnpricedCount: number;
+    monthly: AccountingMonth[];
+  };
   syncedAt?: string;
 };
 
@@ -231,6 +247,29 @@ function displayDate(value: string | null | undefined): string {
 function displayPrice(priceNokOre: number): string {
   if (!priceNokOre) return "Pris ikke oppgitt";
   return new Intl.NumberFormat("nb-NO", { style: "currency", currency: "NOK" }).format(priceNokOre / 100);
+}
+
+function displayAccountingValue(valueNokOre: number): string {
+  return new Intl.NumberFormat("nb-NO", {
+    style: "currency",
+    currency: "NOK",
+    maximumFractionDigits: 0,
+  }).format(valueNokOre / 100);
+}
+
+function displayCompactAccountingValue(valueNokOre: number): string {
+  return new Intl.NumberFormat("nb-NO", {
+    style: "currency",
+    currency: "NOK",
+    notation: valueNokOre >= 100_000 ? "compact" : "standard",
+    maximumFractionDigits: valueNokOre >= 100_000 ? 1 : 0,
+  }).format(valueNokOre / 100);
+}
+
+function displayAccountingMonth(month: string, includeYear = false): string {
+  const date = new Date(`${month}-01T12:00:00`);
+  if (Number.isNaN(date.getTime())) return month;
+  return new Intl.DateTimeFormat("nb-NO", includeYear ? { month: "short", year: "numeric" } : { month: "short" }).format(date);
 }
 
 function drinkWindow(wine: Pick<Wine, "drinkStart" | "drinkEnd">): string {
@@ -998,6 +1037,77 @@ function InventoryScreen({ data, inventoryTab, setInventoryTab, onOpen, onOpenCo
   );
 }
 
+const accountingPeriodOptions: Array<{ value: AccountingPeriod; label: string; shortLabel: string }> = [
+  { value: "all", label: "Hele perioden", shortLabel: "hele perioden" },
+  { value: "year", label: "Dette året", shortLabel: "dette året" },
+  { value: "6m", label: "Siste 6 måneder", shortLabel: "siste 6 måneder" },
+  { value: "12m", label: "Siste 12 måneder", shortLabel: "siste 12 måneder" },
+  { value: "3y", label: "Siste 3 år", shortLabel: "siste 3 år" },
+];
+
+function AccountingChart({ points }: { points: AccountingPoint[] }) {
+  const width = 720;
+  const height = 278;
+  const plot = { left: 64, right: 18, top: 18, bottom: 48 };
+  const plotWidth = width - plot.left - plot.right;
+  const plotHeight = height - plot.top - plot.bottom;
+  const maximum = Math.max(1, ...points.flatMap((point) => [point.inventoryValueNokOre, point.consumedValueNokOre]));
+  const x = (index: number) => plot.left + (points.length === 1 ? plotWidth / 2 : index / (points.length - 1) * plotWidth);
+  const y = (value: number) => plot.top + plotHeight - value / maximum * plotHeight;
+  const line = (key: "inventoryValueNokOre" | "consumedValueNokOre") => points.map((point, index) => `${x(index).toFixed(1)},${y(point[key]).toFixed(1)}`).join(" ");
+  const ticks = [1, 0.5, 0];
+  const labelIndexes = [...new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])];
+  const showDots = points.length <= 18;
+  const hasValue = maximum > 1;
+
+  if (!hasValue) {
+    return <div className="accounting-chart-empty"><ChartLine aria-hidden="true" /><b>Grafen fylles når priser registreres</b><p>Legg inn kjøpspris på nye flasker for å følge verdien måned for måned.</p></div>;
+  }
+
+  return (
+    <div className="accounting-chart-wrap">
+      <svg className="accounting-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Linjegraf med lagerverdi ved månedsslutt og verdien av vin drukket hver måned">
+        {ticks.map((tick) => {
+          const tickY = y(maximum * tick);
+          return <g key={tick}><line className="accounting-chart__grid" x1={plot.left} x2={width - plot.right} y1={tickY} y2={tickY} /><text className="accounting-chart__axis" x={plot.left - 10} y={tickY + 4} textAnchor="end">{displayCompactAccountingValue(maximum * tick)}</text></g>;
+        })}
+        <polyline className="accounting-chart__line accounting-chart__line--inventory" points={line("inventoryValueNokOre")} />
+        <polyline className="accounting-chart__line accounting-chart__line--consumed" points={line("consumedValueNokOre")} />
+        {showDots && points.map((point, index) => <g key={point.month}>
+          <circle className="accounting-chart__dot accounting-chart__dot--inventory" cx={x(index)} cy={y(point.inventoryValueNokOre)} r="4"><title>{`${displayAccountingMonth(point.month, true)}: ${displayAccountingValue(point.inventoryValueNokOre)} på lager`}</title></circle>
+          <circle className="accounting-chart__dot accounting-chart__dot--consumed" cx={x(index)} cy={y(point.consumedValueNokOre)} r="4"><title>{`${displayAccountingMonth(point.month, true)}: ${displayAccountingValue(point.consumedValueNokOre)} drukket`}</title></circle>
+        </g>)}
+        {labelIndexes.map((index) => <text className="accounting-chart__axis accounting-chart__axis--month" key={points[index].month} x={x(index)} y={height - 14} textAnchor={index === 0 ? "start" : index === points.length - 1 ? "end" : "middle"}>{displayAccountingMonth(points[index].month, true)}</text>)}
+      </svg>
+    </div>
+  );
+}
+
+function WineAccounting({ data }: { data: AppData }) {
+  const [period, setPeriod] = useState<AccountingPeriod>("all");
+  const allPoints = useMemo(() => buildAccountingTimeline(data.accounting.monthly), [data.accounting.monthly]);
+  const points = useMemo(() => filterAccountingTimeline(allPoints, period), [allPoints, period]);
+  const consumedValue = points.reduce((total, point) => total + point.consumedValueNokOre, 0);
+  const periodCopy = accountingPeriodOptions.find((option) => option.value === period)?.shortLabel ?? "valgt periode";
+  const unpricedCount = data.accounting.inventoryUnpricedCount + data.accounting.consumedUnpricedCount;
+
+  return (
+    <section className="profile-card accounting-card" aria-labelledby="accounting-title">
+      <div className="accounting-heading">
+        <div className="card-title"><span><WalletCards /></span><div><span className="eyebrow">Vinregnskap</span><h2 id="accounting-title">Verdien i vinskapet</h2></div></div>
+        <label className="accounting-period">Periode<select value={period} onChange={(event) => setPeriod(event.target.value as AccountingPeriod)}>{accountingPeriodOptions.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select></label>
+      </div>
+      <div className="accounting-values" aria-label="Verdier i kroner">
+        <article><span className="accounting-value-icon accounting-value-icon--inventory"><WineIcon aria-hidden="true" /></span><div><small>Verdi på lager</small><strong>{displayAccountingValue(data.accounting.inventoryValueNokOre)}</strong><em>Nå · {data.stats.available} {data.stats.available === 1 ? "flaske" : "flasker"}</em></div></article>
+        <article><span className="accounting-value-icon accounting-value-icon--consumed"><ChartLine aria-hidden="true" /></span><div><small>Verdi drukket</small><strong>{displayAccountingValue(consumedValue)}</strong><em>{periodCopy.charAt(0).toUpperCase() + periodCopy.slice(1)}</em></div></article>
+      </div>
+      <div className="accounting-chart-heading"><div><b>Beløp per måned</b><small>Lagerverdi ved månedsslutt og drukket verdi i måneden</small></div><div className="accounting-legend" aria-label="Forklaring"><span><i className="inventory" /> På lager</span><span><i className="consumed" /> Drukket</span></div></div>
+      <AccountingChart points={points} />
+      {unpricedCount > 0 && <p className="accounting-note"><Info aria-hidden="true" /> {unpricedCount} {unpricedCount === 1 ? "flaske mangler" : "flasker mangler"} registrert pris og er derfor ikke med i beløpene.</p>}
+    </section>
+  );
+}
+
 function ProfileScreen({ data, action, refresh, theme, setTheme, canInstall, onInstall, onSwitch, onCreate, switching }: { data: AppData; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void>; theme: Theme; setTheme: (theme: Theme) => void; canInstall: boolean; onInstall: () => Promise<void>; onSwitch: (cellarId: string) => Promise<void>; onCreate: () => void; switching: boolean }) {
   const [email, setEmail] = useState("");
   const [inviteLink, setInviteLink] = useState<string | null>(null);
@@ -1016,6 +1126,7 @@ function ProfileScreen({ data, action, refresh, theme, setTheme, canInstall, onI
       <header className="page-heading"><div><span className="eyebrow">Konto og innstillinger</span><h1>Profil</h1><p>Her kan du bytte vinskap, invitere andre og rydde i merkelappene.</p></div></header>
       <div className="profile-grid">
         <section className="profile-card account-card"><span className="large-avatar">{data.user.displayName.slice(0, 1).toUpperCase()}</span><div><span className="eyebrow">Din konto</span><h2>{data.user.displayName}</h2><p>{data.user.email}</p>{data.user.isDemo && <span className="demo-badge">Prøvevinskap</span>}</div><a className="secondary-button" href="/signout-with-chatgpt?return_to=%2F">Logg ut</a></section>
+        <WineAccounting data={data} />
         {canInstall && <section className="profile-card install-card"><div className="card-title"><span><Download /></span><div><span className="eyebrow">På denne enheten</span><h2>Bruk Vinskapet som app</h2></div></div><p>Åpne Vinskapet direkte fra startskjermen og få en mer app-lignende opplevelse.</p><button className="primary-button" type="button" onClick={() => void onInstall()}><Download /> Installer app</button></section>}
         <section className="profile-card cellars-card">
           <div className="card-title"><span><WineIcon /></span><div><span className="eyebrow">Dine vinskap</span><h2>Velg eller opprett vinskap</h2></div></div>

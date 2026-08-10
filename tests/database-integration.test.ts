@@ -262,6 +262,51 @@ test("available bottle details stay scoped to the selected cellar", async () => 
   db.close();
 });
 
+test("wine accounting totals and monthly values use purchase and consumption dates", async () => {
+  const db = await database();
+  db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','Ada'),('u2','b@example.no','Bjørn')");
+  db.run("INSERT INTO cellars (id,name,created_by) VALUES ('c1','Ada sitt','u1'),('c2','Bjørn sitt','u2')");
+  db.run("INSERT INTO wine_products (id,cellar_id,barcode,name) VALUES ('p1','c1','11111111','Vin A'),('p2','c2','22222222','Vin B')");
+  db.run("INSERT INTO wine_vintages (id,product_id,vintage_label) VALUES ('v1','p1','2020'),('v2','p2','2021')");
+  db.run(`INSERT INTO bottles
+    (id,cellar_id,vintage_id,status,added_by,added_at,purchase_date,price_nok_ore,consumed_by,consumed_at,consumption_id,removed_by,removed_at,removal_reason)
+    VALUES
+      ('available-priced','c1','v1','available','u1','2026-08-01','2026-06-10',30000,NULL,NULL,NULL,NULL,NULL,NULL),
+      ('available-unpriced','c1','v1','available','u1','2026-08-01','2026-07-10',0,NULL,NULL,NULL,NULL,NULL,NULL),
+      ('consumed','c1','v1','consumed','u1','2026-05-01','2026-05-01',25000,'u1','2026-08-01','consume-1',NULL,NULL,NULL),
+      ('removed','c1','v1','removed','u1','2026-04-01','2026-04-01',15000,NULL,NULL,NULL,'u1','2026-07-12','given_away'),
+      ('other-cellar','c2','v2','available','u2','2026-08-01','2026-08-01',90000,NULL,NULL,NULL,NULL,NULL,NULL)`);
+  db.run(`INSERT INTO consumptions (id,cellar_id,bottle_id,user_id,consumed_at)
+    VALUES ('consume-1','c1','consumed','u1','2026-06-20')`);
+
+  const summary = db.exec(`SELECT
+      SUM(CASE WHEN status = 'available' THEN price_nok_ore ELSE 0 END),
+      SUM(CASE WHEN status = 'consumed' THEN price_nok_ore ELSE 0 END),
+      SUM(CASE WHEN status = 'available' AND price_nok_ore = 0 THEN 1 ELSE 0 END)
+    FROM bottles WHERE cellar_id = 'c1'`)[0].values[0];
+  assert.deepEqual(summary, [30000, 25000, 1]);
+
+  const monthly = db.exec(`SELECT kind, month, SUM(valueNokOre) FROM (
+      SELECT 'added' AS kind, substr(purchase_date, 1, 7) AS month, price_nok_ore AS valueNokOre
+      FROM bottles WHERE cellar_id = 'c1'
+      UNION ALL
+      SELECT 'consumed' AS kind, substr(c.consumed_at, 1, 7) AS month, b.price_nok_ore AS valueNokOre
+      FROM consumptions c JOIN bottles b ON b.id = c.bottle_id WHERE c.cellar_id = 'c1'
+      UNION ALL
+      SELECT 'removed' AS kind, substr(removed_at, 1, 7) AS month, price_nok_ore AS valueNokOre
+      FROM bottles WHERE cellar_id = 'c1' AND status = 'removed' AND removed_at IS NOT NULL
+    ) GROUP BY kind, month ORDER BY month ASC, kind ASC`)[0].values;
+  assert.deepEqual(monthly, [
+    ["added", "2026-04", 15000],
+    ["added", "2026-05", 25000],
+    ["added", "2026-06", 30000],
+    ["consumed", "2026-06", 25000],
+    ["added", "2026-07", 0],
+    ["removed", "2026-07", 15000],
+  ]);
+  db.close();
+});
+
 test("label metadata and analyses stay scoped to cellar membership", async () => {
   const db = await database();
   db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A'),('u2','b@example.no','B')");

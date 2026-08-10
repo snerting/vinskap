@@ -283,6 +283,43 @@ select { appearance: none; padding-right: 36px; }
 .card-title > span { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 14px; background: var(--wine-soft); color: var(--wine); }
 .card-title svg { width: 21px; }
 .card-title h2 { margin: 3px 0 0; font-family: Georgia, serif; font-size: 1.3rem; font-weight: 500; }
+.accounting-card { overflow: hidden; }
+.accounting-heading { display: grid; gap: 2px; margin-bottom: 18px; }
+.accounting-heading .card-title { margin-bottom: 12px; }
+.accounting-period { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; color: var(--muted); font-size: .75rem; letter-spacing: .04em; text-transform: uppercase; }
+.accounting-period select { min-height: 44px; border-radius: 12px; font-size: .84rem; font-weight: 720; letter-spacing: 0; text-transform: none; }
+.accounting-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.accounting-values article { display: grid; min-width: 0; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 11px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); }
+.accounting-values article > div { display: grid; min-width: 0; gap: 3px; }
+.accounting-values small, .accounting-values em { overflow: hidden; color: var(--muted); font-size: .69rem; font-style: normal; text-overflow: ellipsis; white-space: nowrap; }
+.accounting-values strong { overflow: hidden; font-family: Georgia, serif; font-size: clamp(1.25rem, 4vw, 1.75rem); font-weight: 500; letter-spacing: -.02em; text-overflow: ellipsis; white-space: nowrap; }
+.accounting-value-icon { display: grid; width: 40px; height: 40px; place-items: center; border-radius: 13px; }
+.accounting-value-icon svg { width: 20px; }
+.accounting-value-icon--inventory { background: var(--wine-soft); color: var(--wine); }
+.accounting-value-icon--consumed { background: var(--gold-soft); color: var(--gold); }
+.accounting-chart-heading { display: grid; gap: 11px; margin-top: 23px; }
+.accounting-chart-heading > div:first-child { display: grid; gap: 3px; }
+.accounting-chart-heading small { color: var(--muted); font-size: .72rem; line-height: 1.35; }
+.accounting-legend { display: flex; flex-wrap: wrap; gap: 13px; color: var(--muted); font-size: .72rem; font-weight: 700; }
+.accounting-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.accounting-legend i { width: 19px; height: 3px; border-radius: 9px; background: var(--wine); }
+.accounting-legend i.consumed { background: var(--gold); }
+.accounting-chart-wrap { width: 100%; overflow-x: auto; margin: 8px 0 0; padding-bottom: 2px; overscroll-behavior-inline: contain; }
+.accounting-chart { display: block; width: 100%; min-width: 540px; height: auto; overflow: visible; }
+.accounting-chart__grid { stroke: var(--line); stroke-width: 1; }
+.accounting-chart__axis { fill: var(--muted); font-family: "Aptos", "Segoe UI", sans-serif; font-size: 12px; stroke: none; }
+.accounting-chart__axis--month { font-size: 11px; text-transform: capitalize; }
+.accounting-chart__line { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.accounting-chart__line--inventory { stroke: var(--wine); }
+.accounting-chart__line--consumed { stroke: var(--gold); }
+.accounting-chart__dot { stroke: var(--surface); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.accounting-chart__dot--inventory { fill: var(--wine); }
+.accounting-chart__dot--consumed { fill: var(--gold); }
+.accounting-chart-empty { display: grid; min-height: 210px; place-items: center; align-content: center; gap: 7px; margin-top: 10px; padding: 24px; border: 1px dashed var(--line); border-radius: 16px; background: var(--paper); text-align: center; }
+.accounting-chart-empty > svg { width: 30px; color: var(--wine); }
+.accounting-chart-empty p { max-width: 360px; margin: 0; font-size: .78rem; }
+.accounting-note { display: flex; align-items: flex-start; gap: 7px; margin: 12px 0 0; padding: 10px 11px; border-radius: 11px; background: var(--gold-soft); color: var(--muted); font-size: .75rem; line-height: 1.45; }
+.accounting-note svg { width: 16px; height: 16px; margin-top: 1px; color: var(--gold); }
 .member-list { display: grid; gap: 8px; }
 .member-list > div { display: grid; grid-template-columns: 38px 1fr auto; align-items: center; gap: 10px; padding: 9px; border-radius: 13px; background: var(--paper); }
 .member-list > div > span:not(.avatar) { display: grid; gap: 2px; }
@@ -604,9 +641,13 @@ select { appearance: none; padding-right: 36px; }
   .recent-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .wine-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .profile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .account-card, .install-card, .invite-card, .cellars-card, .tag-manager-card { grid-column: span 2; }
+  .account-card, .install-card, .invite-card, .cellars-card, .tag-manager-card, .accounting-card { grid-column: span 2; }
   .account-card { grid-template-columns: auto 1fr auto; }
   .account-card .secondary-button { grid-column: auto; }
+  .accounting-heading { grid-template-columns: minmax(0, 1fr) 230px; align-items: end; gap: 20px; }
+  .accounting-heading .card-title { margin-bottom: 0; }
+  .accounting-period { grid-template-columns: auto minmax(0, 1fr); }
+  .accounting-chart-heading { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
   .invite-card form { grid-template-columns: 1fr auto; align-items: end; }
   .invite-link { grid-template-columns: auto 1fr auto; }
   .invite-link button { grid-column: auto; }
@@ -668,6 +709,8 @@ select { appearance: none; padding-right: 36px; }
 }
 
 @media (max-width: 430px) {
+  .accounting-values { grid-template-columns: 1fr; }
+  .accounting-chart { min-width: 500px; }
   .wine-card__main { grid-template-columns: 68px 1fr auto; gap: 10px; }
   .wine-card .wine-art { width: 68px; height: 96px; }
   .wine-card__copy > .eyebrow { font-size: .62rem; }
