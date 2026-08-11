@@ -504,6 +504,12 @@ select { appearance: none; padding-right: 36px; }
 .detail-hero > div { display: flex; flex-direction: column; align-items: start; }
 .detail-hero .eyebrow { margin-top: 13px; }
 .detail-hero h3 { margin: 5px 0 3px; font-family: Georgia, serif; font-size: 1.7rem; font-weight: 500; line-height: 1.05; }
+.detail-name-row { display: flex; width: 100%; min-width: 0; align-items: center; gap: 2px; margin: 5px 0 3px; }
+.detail-hero .detail-name-row h3 { flex: 0 1 auto; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.detail-name-copy { flex: 0 0 auto; color: var(--muted); }
+.detail-name-copy:hover { color: var(--wine); }
+.detail-name-copy.is-copied { background: var(--sage-soft); color: var(--sage); }
+.detail-name-copy.is-error { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); }
 .detail-hero p { margin: 0; font-size: .85rem; }
 .detail-count { display: flex; align-items: baseline; gap: 6px; margin-top: auto; }
 .detail-count b { font-family: Georgia, serif; font-size: 2rem; font-weight: 500; }
