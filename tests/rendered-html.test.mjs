@@ -56,3 +56,32 @@ test("keeps Profile compact and provides dedicated searchable tag workflows", as
   assert.match(source, />Søk eller opprett merkelapp</);
   assert.doesNotMatch(source, /showTagCreator|className="tag-picker"/);
 });
+
+test("uses the cellar list as the active indicator and names each owner", async () => {
+  const appSource = await readFile(new URL("../app/VinskapetApp.tsx", import.meta.url), "utf8");
+  const routeSource = await readFile(new URL("../app/api/bootstrap/route.ts", import.meta.url), "utf8");
+  const profileStart = appSource.indexOf("function ProfileScreen(");
+  const profileEnd = appSource.indexOf("function TagManagerScreen(");
+  const profileSource = appSource.slice(profileStart, profileEnd);
+
+  assert.match(routeSource, /owner_user\.display_name AS ownerDisplayName/);
+  assert.match(routeSource, /JOIN users owner_user ON owner_user\.id = c\.created_by/);
+  assert.match(profileSource, /<small>Eier: \{cellar\.ownerDisplayName\}/);
+  assert.match(profileSource, /aria-current=\{selected \? "true" : undefined\}/);
+  assert.match(profileSource, /className="cellar-list__active"/);
+  assert.doesNotMatch(profileSource, /aria-pressed=\{selected\}/);
+  assert.doesNotMatch(profileSource, /<Check aria-label="Aktivt vinskap"/);
+});
+
+test("frames the former active-cellar card as a member overview", async () => {
+  const source = await readFile(new URL("../app/VinskapetApp.tsx", import.meta.url), "utf8");
+  const cardStart = source.indexOf('className="profile-card members-card"');
+  const cardEnd = source.indexOf('className="profile-card theme-card"', cardStart);
+  const memberCard = source.slice(cardStart, cardEnd);
+
+  assert.notEqual(cardStart, -1, "expected a dedicated members card");
+  assert.match(memberCard, />Tilgang</);
+  assert.match(memberCard, />Medlemmer</);
+  assert.match(memberCard, /member-list__owner/);
+  assert.doesNotMatch(memberCard, />Aktivt vinskap</);
+});

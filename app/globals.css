@@ -354,11 +354,17 @@ select { appearance: none; padding-right: 36px; }
 .unpriced-complete > svg { width: 48px; height: 48px; margin-bottom: 14px; padding: 10px; border-radius: 16px; background: var(--sage-soft); color: var(--sage); }
 .unpriced-complete h3 { margin-bottom: 5px; font-family: Georgia, serif; font-size: 1.4rem; font-weight: 500; }
 .unpriced-complete p { margin-bottom: 17px; }
-.member-list { display: grid; gap: 8px; }
-.member-list > div { display: grid; grid-template-columns: 38px 1fr auto; align-items: center; gap: 10px; padding: 9px; border-radius: 13px; background: var(--paper); }
-.member-list > div > span:not(.avatar) { display: grid; gap: 2px; }
+.members-card__context { margin: -4px 0 13px; color: var(--muted); font-size: .78rem; }
+.member-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.member-list > li { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 9px; border-radius: 13px; background: var(--paper); }
+.member-list > li > span:not(.avatar, .member-list__badges) { display: grid; min-width: 0; gap: 2px; }
+.member-list > li > span:not(.avatar, .member-list__badges) b,
+.member-list > li > span:not(.avatar, .member-list__badges) small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .member-list small { color: var(--muted); }
-.member-list em { color: var(--sage); font-size: .72rem; font-style: normal; font-weight: 750; }
+.member-list__badges { display: flex; align-items: center; justify-content: flex-end; gap: 5px; }
+.member-list em { padding: 4px 7px; border-radius: 999px; background: var(--surface); color: var(--muted); font-size: .68rem; font-style: normal; font-weight: 780; white-space: nowrap; }
+.member-list em.member-list__owner { background: var(--wine-soft); color: var(--wine); }
+.member-list em.member-list__self { background: var(--sage-soft); color: var(--sage); }
 .invite-card > p, .data-card > p { font-size: .86rem; }
 .invite-card form { display: grid; gap: 12px; }
 .invite-link { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px; margin-top: 14px; padding: 12px; border-radius: 14px; background: var(--sage-soft); color: #41573f; }
@@ -375,8 +381,9 @@ select { appearance: none; padding-right: 36px; }
 .theme-choice button > span { display: grid; gap: 3px; color: var(--ink); }
 .theme-choice small { color: var(--muted); font-size: .69rem; font-weight: 500; }
 .cellars-card > p { margin-bottom: 15px; font-size: .86rem; }
-.cellar-list { display: grid; gap: 8px; }
-.cellar-list button { display: grid; min-width: 0; min-height: 68px; grid-template-columns: 40px 1fr auto; align-items: center; gap: 11px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 15px; background: var(--paper); text-align: left; }
+.cellar-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.cellar-list li { min-width: 0; }
+.cellar-list button { display: grid; width: 100%; min-width: 0; min-height: 68px; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 11px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 15px; background: var(--paper); text-align: left; }
 .cellar-list button.selected { border-color: #b47b90; background: var(--wine-soft); }
 .cellar-list button > span:not(.cellar-list__icon) { display: grid; min-width: 0; gap: 3px; }
 .cellar-list button b, .cellar-list button small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -384,6 +391,8 @@ select { appearance: none; padding-right: 36px; }
 .cellar-list button > svg { width: 18px; color: var(--wine); }
 .cellar-list__icon { display: grid; width: 40px; height: 40px; place-items: center; border-radius: 13px; background: var(--surface); color: var(--wine); }
 .cellar-list__icon svg { width: 20px; }
+.cellar-list__active { display: inline-flex; align-items: center; gap: 4px; color: var(--wine); font-size: .68rem; font-weight: 800; white-space: nowrap; }
+.cellar-list__active svg { width: 16px; }
 .cellar-create-button { width: 100%; margin-top: 11px; }
 .tag-manager-page { max-width: 980px; }
 .tag-manager-back { display: inline-flex; min-height: 44px; align-items: center; gap: 7px; margin: -8px 0 14px; padding: 0 7px; border: 0; border-radius: 11px; background: transparent; color: var(--wine); font-size: .82rem; font-weight: 780; }
@@ -913,7 +922,7 @@ select { appearance: none; padding-right: 36px; }
 :root[data-theme="dark"] .food-filter button.selected { border-color: #87546a; }
 :root[data-theme="dark"] .serving-style--without_food,
 :root[data-theme="dark"] .serving-style--with_or_without_food { background: #253126; }
-:root[data-theme="dark"] .member-list > div,
+:root[data-theme="dark"] .member-list > li,
 :root[data-theme="dark"] .cellar-list button,
 :root[data-theme="dark"] .tag-manager-row,
 :root[data-theme="dark"] .tag-manager-empty,

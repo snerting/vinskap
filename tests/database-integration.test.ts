@@ -136,14 +136,15 @@ test("a user can own one cellar and be a member of another", async () => {
   db.run("INSERT INTO cellars (id,name,created_by) VALUES ('c1','A sitt','u1'),('c2','B sitt','u2')");
   db.run("INSERT INTO memberships (cellar_id,user_id,role) VALUES ('c1','u1','owner'),('c2','u2','owner'),('c1','u2','member')");
 
-  const accessible = db.exec(`SELECT c.id, c.name,
+  const accessible = db.exec(`SELECT c.id, c.name, owner_user.display_name AS owner_name,
     CASE WHEN c.created_by = 'u2' THEN 'owner' ELSE m.role END AS access
     FROM memberships m JOIN cellars c ON c.id = m.cellar_id
+    JOIN users owner_user ON owner_user.id = c.created_by
     WHERE m.user_id = 'u2' ORDER BY c.id`)[0].values;
 
   assert.deepEqual(accessible, [
-    ["c1", "A sitt", "member"],
-    ["c2", "B sitt", "owner"],
+    ["c1", "A sitt", "A", "member"],
+    ["c2", "B sitt", "B", "owner"],
   ]);
   db.close();
 });

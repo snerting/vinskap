@@ -95,7 +95,7 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 type AppUser = { id: string; email: string; displayName: string; isDemo: boolean };
-type Cellar = { id: string; name: string; createdBy: string; membershipRole: string; role: string; joinedAt: string };
+type Cellar = { id: string; name: string; createdBy: string; ownerDisplayName: string; membershipRole: string; role: string; joinedAt: string };
 type Member = { id: string; email: string; displayName: string; joinedAt: string };
 type Tag = { id: string; name: string; color: string; wineCount: number };
 type UnpricedBottle = {
@@ -909,7 +909,9 @@ function CellarSelector({ data, onSelect, disabled, compact = false }: { data: A
           aria-label="Velg aktivt vinskap"
         >
           {data.cellars.map((cellar) => (
-            <option key={cellar.id} value={cellar.id}>{cellar.name} · {cellar.role === "owner" ? "Eier" : "Delt"}</option>
+            <option key={cellar.id} value={cellar.id}>
+              {cellar.name} · {cellar.createdBy === data.user.id ? "Eies av deg" : `Eier: ${cellar.ownerDisplayName}`}
+            </option>
           ))}
         </select>
         <ChevronDown aria-hidden="true" />
@@ -1371,26 +1373,48 @@ function ProfileScreen({ data, action, refresh, view, onOpenTags, onBackFromTags
         <section className="profile-card account-card"><span className="large-avatar">{data.user.displayName.slice(0, 1).toUpperCase()}</span><div><span className="eyebrow">Din konto</span><h2>{data.user.displayName}</h2><p>{data.user.email}</p>{data.user.isDemo && <span className="demo-badge">Prøvevinskap</span>}</div><a className="secondary-button" href="/signout-with-chatgpt?return_to=%2F">Logg ut</a></section>
         <WineAccounting data={data} action={action} refresh={refresh} />
         <section className="profile-card cellars-card">
-          <div className="card-title"><span><WineIcon /></span><div><span className="eyebrow">Dine vinskap</span><h2>Velg eller opprett vinskap</h2></div></div>
-          <p>Hvert vinskap har egen beholdning, historikk og medlemmer.</p>
-          <div className="cellar-list" role="list" aria-label="Vinskap du har tilgang til">
+          <div className="card-title"><span><WineIcon /></span><div><span className="eyebrow">Vinskap</span><h2>Dine vinskap</h2></div></div>
+          <p>Velg hvilket vinskap du vil bruke. Haken viser hvilket som er aktivt.</p>
+          <ul className="cellar-list" aria-label="Vinskap du har tilgang til">
             {data.cellars.map((cellar) => {
               const selected = cellar.id === data.cellar?.id;
               return (
-                <button key={cellar.id} type="button" className={selected ? "selected" : ""} onClick={() => void onSwitch(cellar.id)} disabled={switching} aria-pressed={selected}>
-                  <span className="cellar-list__icon"><WineIcon /></span>
-                  <span><b>{cellar.name}</b><small>{cellar.role === "owner" ? "Du eier dette vinskapet" : "Delt med deg"}</small></span>
-                  {selected ? <Check aria-label="Aktivt vinskap" /> : <ChevronRight aria-hidden="true" />}
-                </button>
+                <li key={cellar.id}>
+                  <button type="button" className={selected ? "selected" : ""} onClick={() => void onSwitch(cellar.id)} disabled={switching} aria-current={selected ? "true" : undefined}>
+                    <span className="cellar-list__icon"><WineIcon aria-hidden="true" /></span>
+                    <span><b>{cellar.name}</b><small>Eier: {cellar.ownerDisplayName}{cellar.createdBy === data.user.id ? " (deg)" : ""}</small></span>
+                    {selected ? <span className="cellar-list__active"><Check aria-hidden="true" />Aktivt</span> : <ChevronRight aria-hidden="true" />}
+                  </button>
+                </li>
               );
             })}
-          </div>
+          </ul>
           <button className="secondary-button cellar-create-button" type="button" onClick={onCreate}><Plus /> Opprett nytt vinskap</button>
         </section>
+        <section className="profile-card members-card" aria-labelledby="members-card-title">
+          <div className="card-title"><span><UsersRound aria-hidden="true" /></span><div><span className="eyebrow">Tilgang</span><h2 id="members-card-title">Medlemmer</h2></div></div>
+          <p className="members-card__context">{data.cellar?.name} · {data.members.length === 1 ? "1 person" : `${data.members.length} personer`}</p>
+          <ul className="member-list" aria-label={`Medlemmer i ${data.cellar?.name ?? "vinskapet"}`}>
+            {[...data.members]
+              .sort((left, right) => Number(right.id === data.cellar?.createdBy) - Number(left.id === data.cellar?.createdBy))
+              .map((member) => {
+                const isOwner = member.id === data.cellar?.createdBy;
+                return (
+                  <li key={member.id}>
+                    <span className="avatar">{member.displayName.slice(0, 1).toUpperCase()}</span>
+                    <span><b>{member.displayName}</b><small>{member.email}</small></span>
+                    <span className="member-list__badges">
+                      <em className={isOwner ? "member-list__owner" : ""}>{isOwner ? "Eier" : "Medlem"}</em>
+                      {member.id === data.user.id && <em className="member-list__self">Deg</em>}
+                    </span>
+                  </li>
+                );
+              })}
+          </ul>
+        </section>
         <section className="profile-card theme-card"><div className="card-title"><span>{theme === "dark" ? <Moon /> : <Sun />}</span><div><span className="eyebrow">Utseende</span><h2>Velg tema</h2></div></div><div className="theme-choice" role="group" aria-label="Velg lyst eller mørkt tema"><button type="button" className={theme === "light" ? "selected" : ""} aria-pressed={theme === "light"} onClick={() => setTheme("light")}><Sun /><span><b>Lyst</b><small>Rolig og luftig</small></span>{theme === "light" && <Check />}</button><button type="button" className={theme === "dark" ? "selected" : ""} aria-pressed={theme === "dark"} onClick={() => setTheme("dark")}><Moon /><span><b>Mørkt</b><small>Behagelig i dempet lys</small></span>{theme === "dark" && <Check />}</button></div></section>
-        <section className="profile-card"><div className="card-title"><span><UsersRound /></span><div><span className="eyebrow">Aktivt vinskap</span><h2>{data.cellar?.name}</h2></div></div><div className="member-list">{data.members.map((member) => <div key={member.id}><span className="avatar">{member.displayName.slice(0, 1).toUpperCase()}</span><span><b>{member.displayName}</b><small>{member.email}</small></span>{member.id === data.user.id && <em>Deg</em>}</div>)}</div></section>
         <button ref={tagCardRef} className="profile-card tag-library-card" type="button" onClick={openTags} aria-label={`Administrer merkelapper. ${tagSummary.total} totalt, ${tagSummary.unused} uten viner.`}>
-          <div className="card-title"><span><Tags aria-hidden="true" /></span><div className="tag-library-card__title"><span className="eyebrow">Aktivt vinskap</span><strong>Merkelapper</strong></div></div>
+          <div className="card-title"><span><Tags aria-hidden="true" /></span><div className="tag-library-card__title"><span className="eyebrow">Organisering</span><strong>Merkelapper</strong></div></div>
           <span className="tag-library-card__summary"><b>{tagSummary.total} {tagSummary.total === 1 ? "merkelapp" : "merkelapper"}</b><small>{tagSummary.total === 0 ? "Ingen opprettet ennå" : tagSummary.unused ? `${tagSummary.unused} uten viner` : "Alle er i bruk"}</small></span>
           <span className="tag-library-card__action">Administrer <ChevronRight aria-hidden="true" /></span>
         </button>

@@ -47,11 +47,15 @@ export async function GET(request: Request) {
 
     const requestedCellar = new URL(request.url).searchParams.get("cellar");
     const cellarsResult = await database
-      .prepare(`SELECT c.id, c.name, c.created_by AS createdBy, m.role AS membershipRole, m.joined_at AS joinedAt
-        FROM memberships m JOIN cellars c ON c.id = m.cellar_id
+      .prepare(`SELECT c.id, c.name, c.created_by AS createdBy,
+          owner_user.display_name AS ownerDisplayName,
+          m.role AS membershipRole, m.joined_at AS joinedAt
+        FROM memberships m
+        JOIN cellars c ON c.id = m.cellar_id
+        JOIN users owner_user ON owner_user.id = c.created_by
         WHERE m.user_id = ? ORDER BY m.joined_at ASC`)
       .bind(user.userId)
-      .all<{ id: string; name: string; createdBy: string; membershipRole: string; joinedAt: string }>();
+      .all<{ id: string; name: string; createdBy: string; ownerDisplayName: string; membershipRole: string; joinedAt: string }>();
     const cellars = list(cellarsResult).map((item) => ({
       ...item,
       role: item.createdBy === user.userId ? "owner" : item.membershipRole,
