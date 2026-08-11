@@ -1837,6 +1837,7 @@ function TagManagerScreen({ tags, cellarName, action, refresh, onBack, onShowTag
 function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClose, onDrink, onRate }: { wine: Wine; cellarId: string; tags: Tag[]; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void>; consumption?: Consumption | null; onClose: () => void; onDrink: (wine: Wine) => void; onRate: (item: Consumption) => void }) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [nameCopyStatus, setNameCopyStatus] = useState<"idle" | "copied" | "error">("idle");
   const [imageBusy, setImageBusy] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
   const [showMoreInfo, setShowMoreInfo] = useState(false);
@@ -1857,7 +1858,11 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
   const removeFormRef = useRef<HTMLFormElement | null>(null);
   const tagPickerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const tagSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const nameCopyResetRef = useRef<number | null>(null);
   const [form, setForm] = useState({ name: wine.name, producer: wine.producer ?? "", wineType: wine.wineType, country: wine.country ?? "", region: wine.region ?? "", grapes: wine.grapes.join(", "), drinkStart: wine.drinkStart ?? "", drinkEnd: wine.drinkEnd ?? "" });
+  useEffect(() => () => {
+    if (nameCopyResetRef.current !== null) window.clearTimeout(nameCopyResetRef.current);
+  }, []);
   useEffect(() => {
     const panel = showAddForm ? addFormRef.current : showRemoveForm ? removeFormRef.current : null;
     if (!panel) return;
@@ -1868,6 +1873,20 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
     });
     return () => window.cancelAnimationFrame(frame);
   }, [showAddForm, showRemoveForm]);
+  const copyWineName = async () => {
+    if (nameCopyResetRef.current !== null) window.clearTimeout(nameCopyResetRef.current);
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard API unavailable");
+      await navigator.clipboard.writeText(wine.name);
+      setNameCopyStatus("copied");
+    } catch {
+      setNameCopyStatus("error");
+    }
+    nameCopyResetRef.current = window.setTimeout(() => {
+      setNameCopyStatus("idle");
+      nameCopyResetRef.current = null;
+    }, 1800);
+  };
   const save = async (event: FormEvent) => {
     event.preventDefault(); setBusy(true);
     try { await action({ action: "updateWine", vintageId: wine.vintageId, ...form, grapes: form.grapes }); await refresh(true); setEditing(false); }
@@ -2026,7 +2045,7 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
   const exactTagMatch = normalizedTagSearch ? tags.find((tag) => tagNamesMatch(tag.name, tagQuery)) : undefined;
   return (
     <Modal title={`${wine.name} ${wine.vintage}`} onClose={onClose} className="wine-detail-modal">
-      <div className="detail-hero"><WineArtwork wine={wine} size="large" /><div><StatusPill wine={wine} /><span className="eyebrow">{wineTypeCopy[wine.wineType]} · {wine.vintage}</span><h3>{wine.name}</h3><p>{wine.producer || "Produsent ikke oppgitt"}</p><div className="detail-count"><b>{wine.availableCount}</b><span>flasker på lager</span></div></div></div>
+      <div className="detail-hero"><WineArtwork wine={wine} size="large" /><div><StatusPill wine={wine} /><span className="eyebrow">{wineTypeCopy[wine.wineType]} · {wine.vintage}</span><div className="detail-name-row"><h3>{wine.name}</h3><button className={`icon-button detail-name-copy ${nameCopyStatus === "copied" ? "is-copied" : nameCopyStatus === "error" ? "is-error" : ""}`} type="button" onClick={() => void copyWineName()} aria-label={`Kopier navnet «${wine.name}»`} title={nameCopyStatus === "copied" ? "Kopiert" : nameCopyStatus === "error" ? "Kunne ikke kopiere – prøv igjen" : "Kopier navn"}>{nameCopyStatus === "copied" ? <Check aria-hidden="true" /> : nameCopyStatus === "error" ? <AlertTriangle aria-hidden="true" /> : <Copy aria-hidden="true" />}</button></div><span className="sr-only" role="status" aria-live="polite">{nameCopyStatus === "copied" ? "Navnet er kopiert." : nameCopyStatus === "error" ? "Navnet kunne ikke kopieres. Prøv igjen." : ""}</span><p>{wine.producer || "Produsent ikke oppgitt"}</p><div className="detail-count"><b>{wine.availableCount}</b><span>flasker på lager</span></div></div></div>
       <section className="detail-image-manager" aria-label="Oversiktsbilde">
         <div><b>Frontetikett i oversikten</b></div>
         <div className="detail-image-manager__actions">

@@ -116,6 +116,26 @@ test("provides accessible accounting activity markers and a bottle detail dialog
   assert.match(dialogSource, /wine\.actors\.join/);
 });
 
+test("copies the wine name from the detail modal with accessible feedback", async () => {
+  const source = await readFile(new URL("../app/VinskapetApp.tsx", import.meta.url), "utf8");
+  const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+  const detailStart = source.indexOf("function WineDetail(");
+  const detailEnd = source.indexOf("function ConsumptionReview(", detailStart);
+  const detailSource = source.slice(detailStart, detailEnd);
+
+  assert.notEqual(detailStart, -1, "expected the wine detail modal");
+  assert.match(detailSource, /await navigator\.clipboard\.writeText\(wine\.name\)/);
+  assert.match(detailSource, /className=\{`icon-button detail-name-copy/);
+  assert.match(detailSource, /type="button" onClick=\{\(\) => void copyWineName\(\)\}/);
+  assert.match(detailSource, /aria-label=\{`Kopier navnet «\$\{wine\.name\}»`\}/);
+  assert.match(detailSource, /role="status" aria-live="polite"/);
+  assert.match(detailSource, /Navnet er kopiert\./);
+  assert.match(detailSource, /Navnet kunne ikke kopieres\. Prøv igjen\./);
+  assert.match(styles, /\.detail-name-row \{[^}]*display: flex/);
+  assert.match(styles, /\.detail-name-copy\.is-copied/);
+  assert.match(styles, /\.detail-name-copy\.is-error/);
+});
+
 test("traps keyboard focus inside modal overlays", async () => {
   const source = await readFile(new URL("../app/VinskapetApp.tsx", import.meta.url), "utf8");
   const modalStart = source.indexOf("function Modal(");
