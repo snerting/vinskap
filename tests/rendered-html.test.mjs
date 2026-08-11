@@ -45,3 +45,14 @@ test("places the install card above the account card in Profile", async () => {
   assert.notEqual(accountCard, -1, "expected the Profile account card");
   assert.ok(installCard < accountCard, "expected the install card directly before the account card");
 });
+
+test("keeps Profile compact and provides dedicated searchable tag workflows", async () => {
+  const source = await readFile(new URL("../app/VinskapetApp.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /className="profile-card tag-library-card"/);
+  assert.match(source, /function TagManagerScreen\(/);
+  assert.match(source, />Søk i merkelapper</);
+  assert.match(source, /className="tag-picker-panel"/);
+  assert.match(source, />Søk eller opprett merkelapp</);
+  assert.doesNotMatch(source, /showTagCreator|className="tag-picker"/);
+});

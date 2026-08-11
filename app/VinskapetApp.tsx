@@ -2,6 +2,7 @@
 
 import {
   AlertTriangle,
+  ArrowLeft,
   CalendarRange,
   Camera,
   ChartLine,
@@ -12,8 +13,10 @@ import {
   Clock3,
   Copy,
   Download,
+  Ellipsis,
   ExternalLink,
   Grape,
+  GitMerge,
   Home,
   ImageOff,
   Info,
@@ -69,8 +72,18 @@ import PurchaseFields, {
 } from "./PurchaseFields";
 import DrinkBottleConfirmation, { type AvailableBottle } from "./DrinkBottleConfirmation";
 import WineScanDialog from "./WineScanDialog";
+import {
+  countTags,
+  filterAndSortTags,
+  normalizeTagQuery,
+  orderTagsForPicker,
+  tagNamesMatch,
+  type TagFilter,
+  type TagSort,
+} from "@/lib/tag-management";
 
 type Tab = "home" | "wines" | "scan" | "profile";
+type ProfileView = "overview" | "tags";
 type InventoryTab = "available" | "consumed";
 type Theme = "light" | "dark";
 type WineSort = "priority" | "drinkEnd" | "name" | "producer" | "country" | "region" | "grape" | "type" | "vintageDesc" | "vintageAsc" | "countDesc" | "recent";
@@ -407,7 +420,9 @@ function WineCard({ wine, onOpen, onDrink }: { wine: Wine; onOpen: () => void; o
 export default function VinskapetApp() {
   const [data, setData] = useState<AppData | null>(null);
   const [tab, setTab] = useState<Tab>("home");
+  const [profileView, setProfileView] = useState<ProfileView>("overview");
   const [inventoryTab, setInventoryTab] = useState<InventoryTab>("available");
+  const [requestedInventoryTagId, setRequestedInventoryTagId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -471,6 +486,8 @@ export default function VinskapetApp() {
     setDrinkBusy(false);
     setDrinkError(null);
     setScannerOpen(false);
+    setProfileView("overview");
+    setRequestedInventoryTagId(null);
     await load(true, cellarId);
     if (announce) setToast({ message: cellarName ? `Byttet til ${cellarName}.` : "Vinskapet er åpnet." });
   }, [data?.cellar?.id, data?.cellars, load]);
@@ -709,7 +726,20 @@ export default function VinskapetApp() {
   ];
 
   const selectTab = (next: Tab) => {
-    if (next === "scan") openScanner(); else setTab(next);
+    if (next === "scan") {
+      openScanner();
+      return;
+    }
+    setProfileView("overview");
+    if (next === "wines") setRequestedInventoryTagId(null);
+    setTab(next);
+  };
+
+  const openTaggedWines = (tagId: string) => {
+    setInventoryTab("available");
+    setRequestedInventoryTagId(tagId);
+    setProfileView("overview");
+    setTab("wines");
   };
 
   return (
@@ -725,7 +755,7 @@ export default function VinskapetApp() {
         </button>
         <nav aria-label="Hovedmeny">
           {navItems.filter((item) => item.id !== "scan").map((item) => (
-            <button key={item.id} type="button" className={tab === item.id ? "active" : ""} onClick={() => selectTab(item.id)}>
+            <button key={item.id} type="button" className={tab === item.id ? "active" : ""} aria-current={tab === item.id ? "page" : undefined} onClick={() => selectTab(item.id)}>
               {item.icon}<span>{item.label}</span>
             </button>
           ))}
@@ -760,6 +790,7 @@ export default function VinskapetApp() {
               data={data}
               inventoryTab={inventoryTab}
               setInventoryTab={setInventoryTab}
+              requestedTagId={requestedInventoryTagId}
               onOpen={openWine}
               onOpenConsumed={openConsumption}
               onDrink={requestDrink}
@@ -771,6 +802,10 @@ export default function VinskapetApp() {
               data={data}
               action={action}
               refresh={load}
+              view={profileView}
+              onOpenTags={() => setProfileView("tags")}
+              onBackFromTags={() => setProfileView("overview")}
+              onShowTaggedWines={openTaggedWines}
               theme={theme}
               setTheme={chooseTheme}
               canInstall={canInstall}
@@ -1013,9 +1048,9 @@ function HomeScreen({ data, onScan, onOpen, onDrink }: { data: AppData; onScan: 
   );
 }
 
-function InventoryScreen({ data, inventoryTab, setInventoryTab, onOpen, onOpenConsumed, onDrink, onScan }: {
+function InventoryScreen({ data, inventoryTab, setInventoryTab, requestedTagId, onOpen, onOpenConsumed, onDrink, onScan }: {
   data: AppData; inventoryTab: InventoryTab; setInventoryTab: (tab: InventoryTab) => void; onOpen: (wine: Wine) => void;
-  onOpenConsumed: (item: Consumption) => void; onDrink: (wine: Wine) => void; onScan: () => void;
+  requestedTagId?: string | null; onOpenConsumed: (item: Consumption) => void; onDrink: (wine: Wine) => void; onScan: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
@@ -1023,7 +1058,7 @@ function InventoryScreen({ data, inventoryTab, setInventoryTab, onOpen, onOpenCo
   const [country, setCountry] = useState("all");
   const [region, setRegion] = useState("all");
   const [grape, setGrape] = useState("all");
-  const [tag, setTag] = useState("all");
+  const [tag, setTag] = useState(() => requestedTagId && data.tags.some((item) => item.id === requestedTagId) ? requestedTagId : "all");
   const [foodPairings, setFoodPairings] = useState<FoodPairing[]>([]);
   const [withoutFood, setWithoutFood] = useState(false);
   const [sort, setSort] = useState<WineSort>("priority");
@@ -1271,11 +1306,29 @@ function WineAccounting({ data, action, refresh }: { data: AppData; action: <T>(
   );
 }
 
-function ProfileScreen({ data, action, refresh, theme, setTheme, canInstall, onInstall, onSwitch, onCreate, switching }: { data: AppData; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void>; theme: Theme; setTheme: (theme: Theme) => void; canInstall: boolean; onInstall: () => Promise<void>; onSwitch: (cellarId: string) => Promise<void>; onCreate: () => void; switching: boolean }) {
+function ProfileScreen({ data, action, refresh, view, onOpenTags, onBackFromTags, onShowTaggedWines, theme, setTheme, canInstall, onInstall, onSwitch, onCreate, switching }: {
+  data: AppData;
+  action: <T>(payload: Record<string, unknown>) => Promise<T>;
+  refresh: (quiet?: boolean) => Promise<void>;
+  view: ProfileView;
+  onOpenTags: () => void;
+  onBackFromTags: () => void;
+  onShowTaggedWines: (tagId: string) => void;
+  theme: Theme;
+  setTheme: (theme: Theme) => void;
+  canInstall: boolean;
+  onInstall: () => Promise<void>;
+  onSwitch: (cellarId: string) => Promise<void>;
+  onCreate: () => void;
+  switching: boolean;
+}) {
   const [email, setEmail] = useState("");
   const [inviteLink, setInviteLink] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const tagCardRef = useRef<HTMLButtonElement | null>(null);
+  const profileScrollPositionRef = useRef(0);
+  const tagSummary = countTags(data.tags);
   const createInvite = async (event: FormEvent) => {
     event.preventDefault(); setBusy(true);
     try {
@@ -1284,6 +1337,32 @@ function ProfileScreen({ data, action, refresh, theme, setTheme, canInstall, onI
     } finally { setBusy(false); }
   };
   const copy = async () => { if (!inviteLink) return; await navigator.clipboard.writeText(inviteLink); setCopied(true); window.setTimeout(() => setCopied(false), 1800); };
+  const openTags = () => {
+    profileScrollPositionRef.current = window.scrollY;
+    onOpenTags();
+  };
+  const closeTags = () => {
+    onBackFromTags();
+    window.requestAnimationFrame(() => {
+      window.scrollTo({ top: profileScrollPositionRef.current, behavior: "auto" });
+      tagCardRef.current?.focus({ preventScroll: true });
+    });
+  };
+
+  if (view === "tags") {
+    return (
+      <TagManagerScreen
+        key={data.cellar?.id}
+        tags={data.tags}
+        cellarName={data.cellar?.name ?? "Aktivt vinskap"}
+        action={action}
+        refresh={refresh}
+        onBack={closeTags}
+        onShowTaggedWines={onShowTaggedWines}
+      />
+    );
+  }
+
   return (
     <div className="page profile-page">
       <header className="page-heading"><div><span className="eyebrow">Konto og innstillinger</span><h1>Profil</h1><p>Her kan du bytte vinskap, invitere andre og rydde i merkelappene.</p></div></header>
@@ -1310,7 +1389,11 @@ function ProfileScreen({ data, action, refresh, theme, setTheme, canInstall, onI
         </section>
         <section className="profile-card theme-card"><div className="card-title"><span>{theme === "dark" ? <Moon /> : <Sun />}</span><div><span className="eyebrow">Utseende</span><h2>Velg tema</h2></div></div><div className="theme-choice" role="group" aria-label="Velg lyst eller mørkt tema"><button type="button" className={theme === "light" ? "selected" : ""} aria-pressed={theme === "light"} onClick={() => setTheme("light")}><Sun /><span><b>Lyst</b><small>Rolig og luftig</small></span>{theme === "light" && <Check />}</button><button type="button" className={theme === "dark" ? "selected" : ""} aria-pressed={theme === "dark"} onClick={() => setTheme("dark")}><Moon /><span><b>Mørkt</b><small>Behagelig i dempet lys</small></span>{theme === "dark" && <Check />}</button></div></section>
         <section className="profile-card"><div className="card-title"><span><UsersRound /></span><div><span className="eyebrow">Aktivt vinskap</span><h2>{data.cellar?.name}</h2></div></div><div className="member-list">{data.members.map((member) => <div key={member.id}><span className="avatar">{member.displayName.slice(0, 1).toUpperCase()}</span><span><b>{member.displayName}</b><small>{member.email}</small></span>{member.id === data.user.id && <em>Deg</em>}</div>)}</div></section>
-        <TagManager tags={data.tags} action={action} refresh={refresh} />
+        <button ref={tagCardRef} className="profile-card tag-library-card" type="button" onClick={openTags} aria-label={`Administrer merkelapper. ${tagSummary.total} totalt, ${tagSummary.unused} uten viner.`}>
+          <div className="card-title"><span><Tags aria-hidden="true" /></span><div className="tag-library-card__title"><span className="eyebrow">Aktivt vinskap</span><strong>Merkelapper</strong></div></div>
+          <span className="tag-library-card__summary"><b>{tagSummary.total} {tagSummary.total === 1 ? "merkelapp" : "merkelapper"}</b><small>{tagSummary.total === 0 ? "Ingen opprettet ennå" : tagSummary.unused ? `${tagSummary.unused} uten viner` : "Alle er i bruk"}</small></span>
+          <span className="tag-library-card__action">Administrer <ChevronRight aria-hidden="true" /></span>
+        </button>
         <section className="profile-card invite-card"><div className="card-title"><span><Share2 /></span><div><span className="eyebrow">Inviter et medlem</span><h2>Del vinskapet</h2></div></div><p>Lenken er gyldig i syv dager og kan bare brukes av e-postadressen du oppgir.</p><form onSubmit={createInvite}><label>E-postadresse<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="navn@eksempel.no" required /></label><button className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Share2 />} Lag invitasjon</button></form>{inviteLink && <div className="invite-link" role="status"><CircleCheck /><span><b>Invitasjonen er klar</b><small>Send lenken til {email}.</small></span><button className="secondary-button" onClick={copy}>{copied ? <Check /> : <Copy />}{copied ? "Kopiert" : "Kopier"}</button></div>}</section>
         <section className="profile-card data-card"><div className="card-title"><span><RefreshCw /></span><div><span className="eyebrow">Lagring</span><h2>Alt er lagret</h2></div></div><p>Endringene dine lagres automatisk og vises for alle som har tilgang til vinskapet.</p><small>Sist lagret {data.syncedAt ? displayDate(data.syncedAt) : "nå"}</small></section>
       </div>
@@ -1318,11 +1401,83 @@ function ProfileScreen({ data, action, refresh, theme, setTheme, canInstall, onI
   );
 }
 
-function TagManager({ tags, action, refresh }: { tags: Tag[]; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void> }) {
+function TagManagerScreen({ tags, cellarName, action, refresh, onBack, onShowTaggedWines }: {
+  tags: Tag[];
+  cellarName: string;
+  action: <T>(payload: Record<string, unknown>) => Promise<T>;
+  refresh: (quiet?: boolean) => Promise<void>;
+  onBack: () => void;
+  onShowTaggedWines: (tagId: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<TagFilter>("all");
+  const [sort, setSort] = useState<TagSort>("name");
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [createBusy, setCreateBusy] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState("");
+  const [menuTag, setMenuTag] = useState<Tag | null>(null);
+  const [mergeSource, setMergeSource] = useState<Tag | null>(null);
+  const [mergeTargetId, setMergeTargetId] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<Tag | null>(null);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const createButtonRef = useRef<HTMLButtonElement | null>(null);
+  const createInputRef = useRef<HTMLInputElement | null>(null);
+  const editInputRef = useRef<HTMLInputElement | null>(null);
+  const resultSummaryRef = useRef<HTMLDivElement | null>(null);
+  const counts = useMemo(() => countTags(tags), [tags]);
+  const visibleTags = useMemo(() => filterAndSortTags(tags, query, filter, sort), [filter, query, sort, tags]);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "auto" });
+    const frame = window.requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    if (!creating) return;
+    const frame = window.requestAnimationFrame(() => createInputRef.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, [creating]);
+
+  useEffect(() => {
+    if (!editingId) return;
+    const frame = window.requestAnimationFrame(() => editInputRef.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, [editingId]);
+
+  const focusTagActions = (tagId: string) => {
+    window.requestAnimationFrame(() => (document.getElementById(`tag-actions-${tagId}`) ?? createButtonRef.current)?.focus());
+  };
+
+  const create = async (event: FormEvent) => {
+    event.preventDefault();
+    const nextName = newName.trim();
+    if (!nextName) return;
+    const existing = tags.find((tag) => tagNamesMatch(tag.name, nextName));
+    if (existing) {
+      setError(`Merkelappen «${existing.name}» finnes allerede.`);
+      return;
+    }
+    setCreateBusy(true);
+    setError(null);
+    try {
+      const result = await action<{ tagId: string }>({ action: "createTag", name: nextName });
+      await refresh(true);
+      setNewName("");
+      setCreating(false);
+      setStatusMessage(`«${nextName}» ble opprettet.`);
+      focusTagActions(result.tagId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Kunne ikke opprette merkelappen.");
+    } finally {
+      setCreateBusy(false);
+    }
+  };
 
   const startEditing = (tag: Tag) => {
     setEditingId(tag.id);
@@ -1335,70 +1490,146 @@ function TagManager({ tags, action, refresh }: { tags: Tag[]; action: <T>(payloa
     const current = tags.find((tag) => tag.id === editingId);
     const nextName = name.trim();
     if (!current || !nextName || nextName === current.name) { setEditingId(null); return; }
-    const normalized = nextName.toLocaleLowerCase("nb-NO");
-    const existing = tags.find((tag) => tag.id !== current.id && tag.name.toLocaleLowerCase("nb-NO") === normalized);
-    if (existing && !window.confirm(`«${existing.name}» finnes allerede. Vil du samle alle vinene under denne merkelappen?`)) return;
+    const existing = tags.find((tag) => tag.id !== current.id && tagNamesMatch(tag.name, nextName));
+    if (existing) {
+      setEditingId(null);
+      setMergeSource(current);
+      setMergeTargetId(existing.id);
+      return;
+    }
 
     setBusyId(current.id);
     setError(null);
     try {
-      if (existing) {
-        await action({ action: "mergeTags", sourceTagId: current.id, targetTagId: existing.id });
-      } else {
-        await action({ action: "renameTag", tagId: current.id, name: nextName });
-      }
+      await action({ action: "renameTag", tagId: current.id, name: nextName });
       setEditingId(null);
       await refresh(true);
+      setStatusMessage(`«${current.name}» heter nå «${nextName}».`);
+      focusTagActions(current.id);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Kunne ikke endre merkelappen.");
     } finally { setBusyId(null); }
   };
 
-  const remove = async (tag: Tag) => {
-    const question = tag.wineCount > 0
-      ? `«${tag.name}» brukes på ${tag.wineCount} ${tag.wineCount === 1 ? "vin" : "viner"}. Vil du fjerne merkelappen fra alle? Vinene blir ikke slettet.`
-      : `Vil du slette merkelappen «${tag.name}»?`;
-    if (!window.confirm(question)) return;
+  const remove = async () => {
+    const tag = deleteTarget;
+    if (!tag) return;
     setBusyId(tag.id);
     setError(null);
     try {
       await action({ action: "deleteTag", tagId: tag.id });
       if (editingId === tag.id) setEditingId(null);
       await refresh(true);
+      setDeleteTarget(null);
+      setStatusMessage(`«${tag.name}» ble slettet. Vinene er beholdt.`);
+      window.requestAnimationFrame(() => resultSummaryRef.current?.focus({ preventScroll: true }));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Kunne ikke slette merkelappen.");
     } finally { setBusyId(null); }
   };
 
+  const openMerge = (tag: Tag) => {
+    const firstTarget = tags.find((candidate) => candidate.id !== tag.id);
+    setMenuTag(null);
+    setMergeSource(tag);
+    setMergeTargetId(firstTarget?.id ?? "");
+    setError(null);
+  };
+
+  const merge = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!mergeSource || !mergeTargetId) return;
+    const target = tags.find((tag) => tag.id === mergeTargetId);
+    if (!target) return;
+    setBusyId(mergeSource.id);
+    setError(null);
+    try {
+      await action({ action: "mergeTags", sourceTagId: mergeSource.id, targetTagId: target.id });
+      await refresh(true);
+      setMergeSource(null);
+      setStatusMessage(`«${mergeSource.name}» ble slått sammen med «${target.name}».`);
+      focusTagActions(target.id);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Kunne ikke slå sammen merkelappene.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const resetResults = () => {
+    setQuery("");
+    setFilter("all");
+  };
+
   return (
-    <section className="profile-card tag-manager-card">
-      <div className="card-title"><span><Tags /></span><div><span className="eyebrow">Merkelapper</span><h2>Endre merkelapper</h2></div></div>
-      <p>Nye merkelapper lager du når du åpner en vin. Her kan du endre navn eller slette dem.</p>
-      {tags.length ? (
-        <div className="tag-manager-list">
-          {tags.map((tag) => editingId === tag.id ? (
-            <form key={tag.id} className="tag-manager-edit" onSubmit={save}>
-              <label htmlFor={`tag-name-${tag.id}`}>Nytt navn</label>
-              <input id={`tag-name-${tag.id}`} value={name} onChange={(event) => setName(event.target.value)} maxLength={60} />
-              <div className="tag-manager-edit__actions">
-                <button className="secondary-button" type="button" onClick={() => setEditingId(null)}>Avbryt</button>
-                <button className="primary-button" disabled={!name.trim() || busyId === tag.id}>{busyId === tag.id ? <LoaderCircle className="spin" /> : <Check />} Lagre</button>
-              </div>
-            </form>
-          ) : (
-            <div className="tag-manager-row" key={tag.id}>
-              <span className={`tag-dot tag-dot--${tag.color}`} />
-              <span><b>{tag.name}</b><small>{tag.wineCount} {tag.wineCount === 1 ? "vin" : "viner"}</small></span>
-              <div className="tag-manager-row__actions">
-                <button className="text-button" type="button" onClick={() => startEditing(tag)} disabled={busyId !== null}><Pencil /> Endre</button>
-                <button className="icon-button danger" type="button" onClick={() => void remove(tag)} disabled={busyId !== null} aria-label={`Slett merkelappen ${tag.name}`}>{busyId === tag.id ? <LoaderCircle className="spin" /> : <Trash2 />}</button>
-              </div>
-            </div>
-          ))}
+    <div className="page tag-manager-page">
+      <button className="tag-manager-back" type="button" onClick={onBack}><ArrowLeft aria-hidden="true" /> Profil</button>
+      <header className="page-heading tag-manager-heading">
+        <div><span className="eyebrow">{cellarName}</span><h1 ref={headingRef} tabIndex={-1}>Merkelapper</h1><p>Opprett, finn og rydd i merkelappene for dette vinskapet.</p></div>
+        <button ref={createButtonRef} className={creating ? "secondary-button" : "primary-button"} type="button" aria-expanded={creating} aria-controls="tag-create-panel" onClick={() => { setCreating((current) => !current); setError(null); }}>
+          {creating ? <X aria-hidden="true" /> : <Plus aria-hidden="true" />} {creating ? "Lukk" : "Ny merkelapp"}
+        </button>
+      </header>
+
+      {creating && <form className="profile-card tag-create-panel" id="tag-create-panel" onSubmit={create}>
+        <div><span className="eyebrow">Ny merkelapp</span><h2>Hva skal den hete?</h2><p>Du kan tilordne den til viner etterpå.</p></div>
+        <label htmlFor="tag-create-name">Navn</label>
+        <div className="tag-create-panel__controls"><input ref={createInputRef} id="tag-create-name" value={newName} onChange={(event) => { setNewName(event.target.value); setError(null); }} placeholder="F.eks. Må kjøpes igjen" maxLength={60} /><button className="primary-button" disabled={!newName.trim() || createBusy}>{createBusy ? <LoaderCircle className="spin" aria-hidden="true" /> : <Plus aria-hidden="true" />} Opprett</button></div>
+      </form>}
+
+      <section className="tag-manager-toolbar" aria-label="Finn og sorter merkelapper">
+        <label className="tag-manager-search" htmlFor="tag-manager-search"><span>Søk i merkelapper</span><span className="search-field"><Search aria-hidden="true" /><input id="tag-manager-search" type="search" value={query} onChange={(event) => { setQuery(event.target.value); setError(null); }} placeholder="Søk etter navn" /></span></label>
+        <div className="tag-manager-filter" role="group" aria-label="Filtrer merkelapper">
+          <button type="button" className={filter === "all" ? "selected" : ""} aria-pressed={filter === "all"} onClick={() => { setFilter("all"); setError(null); }}>Alle <span>{counts.total}</span></button>
+          <button type="button" className={filter === "used" ? "selected" : ""} aria-pressed={filter === "used"} onClick={() => { setFilter("used"); setError(null); }}>I bruk <span>{counts.used}</span></button>
+          <button type="button" className={filter === "unused" ? "selected" : ""} aria-pressed={filter === "unused"} onClick={() => { setFilter("unused"); setError(null); }}>Ubrukte <span>{counts.unused}</span></button>
         </div>
-      ) : <p className="tag-manager-empty">Ingen merkelapper ennå. Åpne en vin for å lage den første.</p>}
-      {error && <p className="form-error" role="alert"><AlertTriangle />{error}</p>}
-    </section>
+        <label className="tag-manager-sort">Sorter<select value={sort} onChange={(event) => setSort(event.target.value as TagSort)}><option value="name">Navn A–Å</option><option value="usage">Mest brukt</option></select><ChevronDown aria-hidden="true" /></label>
+      </section>
+
+      <div ref={resultSummaryRef} className="result-summary tag-manager-results" tabIndex={-1} aria-live="polite"><p className="result-count">Viser {visibleTags.length} av {counts.total}</p>{(query || filter !== "all") && <button className="text-button" type="button" onClick={resetResults}><RotateCcw aria-hidden="true" /> Nullstill</button>}</div>
+      {visibleTags.length ? <ul className="tag-manager-list">
+        {visibleTags.map((tag) => <li className="tag-manager-row" key={tag.id}>
+          {editingId === tag.id ? <form className="tag-manager-edit" onSubmit={save}>
+            <span className={`tag-dot tag-dot--${tag.color}`} aria-hidden="true" />
+            <label htmlFor={`tag-name-${tag.id}`}>Nytt navn</label>
+            <input ref={editInputRef} id={`tag-name-${tag.id}`} value={name} onChange={(event) => setName(event.target.value)} maxLength={60} />
+            <div className="tag-manager-edit__actions"><button className="secondary-button" type="button" onClick={() => { setEditingId(null); focusTagActions(tag.id); }}>Avbryt</button><button className="primary-button" disabled={!name.trim() || busyId === tag.id}>{busyId === tag.id ? <LoaderCircle className="spin" aria-hidden="true" /> : <Check aria-hidden="true" />} Lagre</button></div>
+          </form> : <>
+            <span className={`tag-dot tag-dot--${tag.color}`} aria-hidden="true" />
+            <span className="tag-manager-row__copy"><b>{tag.name}</b>{tag.wineCount > 0 ? <button type="button" onClick={() => onShowTaggedWines(tag.id)} aria-label={`Vis ${tag.wineCount} ${tag.wineCount === 1 ? "vin" : "viner"} med merkelappen ${tag.name}`}>{tag.wineCount} {tag.wineCount === 1 ? "vin" : "viner"}</button> : <small>Ingen viner</small>}</span>
+            <button id={`tag-actions-${tag.id}`} className="icon-button tag-manager-row__menu" type="button" onClick={() => setMenuTag(tag)} disabled={busyId !== null} aria-label={`Handlinger for merkelappen ${tag.name}`}>{busyId === tag.id ? <LoaderCircle className="spin" aria-hidden="true" /> : <Ellipsis aria-hidden="true" />}</button>
+          </>}
+        </li>)}
+      </ul> : <div className="tag-manager-empty"><Tags aria-hidden="true" /><h2>{tags.length ? "Ingen merkelapper passer" : "Ingen merkelapper ennå"}</h2><p>{tags.length ? "Juster søket eller nullstill filtrene." : "Opprett den første merkelappen for dette vinskapet."}</p>{tags.length ? <button className="secondary-button" type="button" onClick={resetResults}>Nullstill søk og filter</button> : <button className="primary-button" type="button" onClick={() => { setCreating(true); window.requestAnimationFrame(() => document.getElementById("tag-create-name")?.focus()); }}><Plus aria-hidden="true" /> Opprett første merkelapp</button>}</div>}
+      {error && <p className="form-error tag-manager-error" role="alert"><AlertTriangle aria-hidden="true" />{error}</p>}
+      <p className="sr-only" aria-live="polite">{statusMessage}</p>
+
+      {menuTag && <Modal title={`Handlinger for ${menuTag.name}`} onClose={() => setMenuTag(null)} className="tag-action-modal">
+        <div className="tag-action-sheet">
+          <button type="button" onClick={() => { const tag = menuTag; setMenuTag(null); startEditing(tag); }}><Pencil aria-hidden="true" /><span><b>Gi nytt navn</b><small>Endre navnet overalt</small></span><ChevronRight aria-hidden="true" /></button>
+          <button type="button" onClick={() => openMerge(menuTag)} disabled={tags.length < 2}><GitMerge aria-hidden="true" /><span><b>Slå sammen</b><small>Flytt vinene til en annen merkelapp</small></span><ChevronRight aria-hidden="true" /></button>
+          <button className="danger" type="button" onClick={() => { const tag = menuTag; setMenuTag(null); setError(null); setDeleteTarget(tag); }}><Trash2 aria-hidden="true" /><span><b>Slett</b><small>Vinene blir ikke slettet</small></span><ChevronRight aria-hidden="true" /></button>
+        </div>
+      </Modal>}
+
+      {mergeSource && <Modal title="Slå sammen merkelapper" onClose={() => setMergeSource(null)} closeDisabled={busyId === mergeSource.id} className="tag-confirm-modal">
+        <form className="tag-confirm-dialog" onSubmit={merge}>
+          <div><GitMerge aria-hidden="true" /><span><b>Flytt alt fra «{mergeSource.name}»</b><p>Alle tilknyttede viner får merkelappen du velger under. «{mergeSource.name}» slettes etterpå, men ingen viner blir slettet.</p></span></div>
+          <label>Slå sammen med<select value={mergeTargetId} onChange={(event) => setMergeTargetId(event.target.value)} required><option value="" disabled>Velg merkelapp</option>{tags.filter((tag) => tag.id !== mergeSource.id).map((tag) => <option value={tag.id} key={tag.id}>{tag.name} · {tag.wineCount} {tag.wineCount === 1 ? "vin" : "viner"}</option>)}</select></label>
+          {error && <p className="form-error" role="alert"><AlertTriangle aria-hidden="true" />{error}</p>}
+          <div className="button-row"><button className="secondary-button" type="button" onClick={() => setMergeSource(null)} disabled={busyId === mergeSource.id}>Avbryt</button><button className="primary-button" disabled={!mergeTargetId || busyId === mergeSource.id}>{busyId === mergeSource.id ? <LoaderCircle className="spin" aria-hidden="true" /> : <GitMerge aria-hidden="true" />} Slå sammen</button></div>
+        </form>
+      </Modal>}
+
+      {deleteTarget && <Modal title="Slett merkelapp" onClose={() => setDeleteTarget(null)} closeDisabled={busyId === deleteTarget.id} className="tag-confirm-modal">
+        <div className="tag-confirm-dialog">
+          <div className="danger"><Trash2 aria-hidden="true" /><span><b>Slett «{deleteTarget.name}»?</b><p>{deleteTarget.wineCount > 0 ? `Merkelappen brukes på ${deleteTarget.wineCount} ${deleteTarget.wineCount === 1 ? "vin" : "viner"} og fjernes fra dem.` : "Merkelappen brukes ikke på noen viner."} Vinene blir ikke slettet.</p></span></div>
+          {error && <p className="form-error" role="alert"><AlertTriangle aria-hidden="true" />{error}</p>}
+          <div className="button-row"><button className="secondary-button" type="button" onClick={() => setDeleteTarget(null)} disabled={busyId === deleteTarget.id}>Avbryt</button><button className="danger-button" type="button" onClick={() => void remove()} disabled={busyId === deleteTarget.id}>{busyId === deleteTarget.id ? <LoaderCircle className="spin" aria-hidden="true" /> : <Trash2 aria-hidden="true" />} Slett merkelapp</button></div>
+        </div>
+      </Modal>}
+    </div>
   );
 }
 
@@ -1414,13 +1645,17 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
   const [showRemoveForm, setShowRemoveForm] = useState(false);
   const [removalReason, setRemovalReason] = useState<BottleRemovalReason>("other");
   const [removeError, setRemoveError] = useState<string | null>(null);
-  const [showTagCreator, setShowTagCreator] = useState(false);
+  const [showTagPicker, setShowTagPicker] = useState(false);
   const [tagQuery, setTagQuery] = useState("");
   const [tagBusy, setTagBusy] = useState(false);
-  const [tagBusyId, setTagBusyId] = useState<string | null>(null);
+  const [tagBusyIds, setTagBusyIds] = useState<string[]>([]);
+  const [tagPickerOrder, setTagPickerOrder] = useState<string[]>([]);
   const [tagError, setTagError] = useState<string | null>(null);
+  const [tagStatusMessage, setTagStatusMessage] = useState("");
   const addFormRef = useRef<HTMLFormElement | null>(null);
   const removeFormRef = useRef<HTMLFormElement | null>(null);
+  const tagPickerTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const tagSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [form, setForm] = useState({ name: wine.name, producer: wine.producer ?? "", wineType: wine.wineType, country: wine.country ?? "", region: wine.region ?? "", grapes: wine.grapes.join(", "), drinkStart: wine.drinkStart ?? "", drinkEnd: wine.drinkEnd ?? "" });
   useEffect(() => {
     const panel = showAddForm ? addFormRef.current : showRemoveForm ? removeFormRef.current : null;
@@ -1478,29 +1713,49 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
       setImageBusy(false);
     }
   };
-  const toggle = async (tagId: string) => {
-    setTagBusyId(tagId);
+  const toggle = async (tag: Tag) => {
+    if (tagBusyIds.includes(tag.id)) return;
+    const wasAssigned = wine.tagIds.includes(tag.id);
+    setTagBusyIds((current) => [...current, tag.id]);
     setTagError(null);
     try {
-      await action({ action: "toggleTag", vintageId: wine.vintageId, tagId });
+      await action({ action: "toggleTag", vintageId: wine.vintageId, tagId: tag.id });
       await refresh(true);
+      setTagStatusMessage(`«${tag.name}» ${wasAssigned ? "fjernet" : "lagt til"}.`);
     } catch (caught) {
-      setTagError(caught instanceof Error ? caught.message : "Kunne ikke endre merkelappen.");
-    } finally { setTagBusyId(null); }
+      setTagError(caught instanceof Error ? caught.message : `Kunne ikke ${wasAssigned ? "fjerne" : "legge til"} «${tag.name}».`);
+    } finally {
+      setTagBusyIds((current) => current.filter((id) => id !== tag.id));
+    }
   };
-  const assignTag = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!tagQuery.trim()) return;
+  const createAndAssignTag = async () => {
+    const nextName = tagQuery.trim();
+    if (!nextName || tags.some((tag) => tagNamesMatch(tag.name, nextName))) return;
     setTagBusy(true);
     setTagError(null);
     try {
-      await action({ action: "assignTag", vintageId: wine.vintageId, name: tagQuery });
+      const result = await action<{ tagId: string }>({ action: "assignTag", vintageId: wine.vintageId, name: nextName });
+      setTagPickerOrder((current) => [result.tagId, ...current.filter((id) => id !== result.tagId)]);
       setTagQuery("");
-      setShowTagCreator(false);
       await refresh(true);
+      setTagStatusMessage(`«${nextName}» ble opprettet og lagt til.`);
+      window.requestAnimationFrame(() => tagSearchInputRef.current?.focus());
     } catch (caught) {
       setTagError(caught instanceof Error ? caught.message : "Kunne ikke legge til merkelappen.");
     } finally { setTagBusy(false); }
+  };
+  const openTagPicker = () => {
+    setTagPickerOrder(orderTagsForPicker(tags, wine.tagIds).map((tag) => tag.id));
+    setTagQuery("");
+    setTagError(null);
+    setShowTagPicker(true);
+    window.requestAnimationFrame(() => tagSearchInputRef.current?.focus());
+  };
+  const closeTagPicker = () => {
+    setShowTagPicker(false);
+    setTagQuery("");
+    setTagError(null);
+    window.requestAnimationFrame(() => tagPickerTriggerRef.current?.focus({ preventScroll: true }));
   };
   const openAddForm = () => {
     setPurchase(defaultPurchaseDetails());
@@ -1559,6 +1814,15 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
   const hasWineProfile = hasTasteProfile || hasCareProfile;
   const profileIsAiGenerated = wine.profileSource === "openai";
   const servingStyle = SERVING_STYLE_COPY[wine.servingStyle];
+  const selectedTags = orderTagsForPicker(tags.filter((tag) => wine.tagIds.includes(tag.id)), wine.tagIds);
+  const visibleSelectedTags = selectedTags.slice(0, 4);
+  const tagById = new Map(tags.map((tag) => [tag.id, tag]));
+  const orderedFromSnapshot = tagPickerOrder.map((id) => tagById.get(id)).filter((tag): tag is Tag => Boolean(tag));
+  const snapshotIds = new Set(orderedFromSnapshot.map((tag) => tag.id));
+  const orderedPickerTags = [...orderedFromSnapshot, ...orderTagsForPicker(tags.filter((tag) => !snapshotIds.has(tag.id)), wine.tagIds)];
+  const normalizedTagSearch = normalizeTagQuery(tagQuery);
+  const matchingPickerTags = orderedPickerTags.filter((tag) => !normalizedTagSearch || normalizeTagQuery(tag.name).includes(normalizedTagSearch));
+  const exactTagMatch = normalizedTagSearch ? tags.find((tag) => tagNamesMatch(tag.name, tagQuery)) : undefined;
   return (
     <Modal title={`${wine.name} ${wine.vintage}`} onClose={onClose} className="wine-detail-modal">
       <div className="detail-hero"><WineArtwork wine={wine} size="large" /><div><StatusPill wine={wine} /><span className="eyebrow">{wineTypeCopy[wine.wineType]} · {wine.vintage}</span><h3>{wine.name}</h3><p>{wine.producer || "Produsent ikke oppgitt"}</p><div className="detail-count"><b>{wine.availableCount}</b><span>flasker på lager</span></div></div></div>
@@ -1607,17 +1871,32 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
           </section>}
         </div>
         <section className="detail-section tag-section">
-          <div className="section-heading tag-section-heading"><div><span className="eyebrow">Organiser vinen</span><h3>Merkelapper</h3></div><button className={`icon-button tag-add-button ${showTagCreator ? "open" : ""}`} type="button" aria-label={showTagCreator ? "Lukk ny merkelapp" : "Legg til ny merkelapp"} aria-expanded={showTagCreator} onClick={() => { setShowTagCreator((current) => !current); setTagError(null); }}><Plus /></button></div>
-          <p className="tag-section-intro">Trykk på merkelappene du vil bruke.</p>
-          {showTagCreator && <form className="tag-create-form" onSubmit={assignTag}>
-            <label htmlFor="new-tag-name">Ny merkelapp</label>
-            <div><input id="new-tag-name" value={tagQuery} onChange={(event) => setTagQuery(event.target.value)} placeholder="F.eks. Må kjøpes igjen" maxLength={60} /><button className="primary-button" disabled={!tagQuery.trim() || tagBusy}>{tagBusy ? <LoaderCircle className="spin" /> : <Plus />} Legg til</button></div>
-          </form>}
-          <div className="tag-picker">
-            {tags.map((tag) => <button type="button" key={tag.id} className={wine.tagIds.includes(tag.id) ? "selected" : ""} aria-pressed={wine.tagIds.includes(tag.id)} disabled={tagBusyId !== null || tagBusy} onClick={() => void toggle(tag.id)}>{tagBusyId === tag.id ? <LoaderCircle className="spin" /> : wine.tagIds.includes(tag.id) && <Check />}{tag.name}</button>)}
+          <div className="section-heading tag-section-heading"><div><span className="eyebrow">Organiser vinen</span><h3>Merkelapper</h3></div></div>
+          <p className="tag-section-intro">Valgte merkelapper vises her. Åpne velgeren for å søke, opprette eller endre.</p>
+          <div className="tag-selection-overview">
+            <div className="tag-selection-chips" aria-label={`${selectedTags.length} valgte merkelapper`}>
+              {visibleSelectedTags.map((tag) => <span key={tag.id}><span className={`tag-dot tag-dot--${tag.color}`} aria-hidden="true" />{tag.name}</span>)}
+              {selectedTags.length > visibleSelectedTags.length && <span className="tag-selection-more">+{selectedTags.length - visibleSelectedTags.length} flere</span>}
+              {!selectedTags.length && <p>Ingen merkelapper valgt.</p>}
+            </div>
+            <button ref={tagPickerTriggerRef} className="secondary-button tag-picker-trigger" type="button" aria-expanded={showTagPicker} aria-controls={`tag-picker-${wine.vintageId}`} onClick={() => showTagPicker ? closeTagPicker() : openTagPicker()}><Tags aria-hidden="true" /> {showTagPicker ? "Lukk velger" : selectedTags.length ? "Endre merkelapper" : "Legg til merkelapper"}</button>
           </div>
-          {!tags.length && <p className="tag-search-hint">Ingen merkelapper ennå. Trykk på pluss for å lage den første.</p>}
-          {tagError && <p className="form-error" role="alert"><AlertTriangle />{tagError}</p>}
+
+          {showTagPicker && <div className="tag-picker-panel" id={`tag-picker-${wine.vintageId}`}>
+            <label className="tag-picker-search" htmlFor={`tag-search-${wine.vintageId}`}><span>Søk eller opprett merkelapp</span><span className="search-field"><Search aria-hidden="true" /><input ref={tagSearchInputRef} id={`tag-search-${wine.vintageId}`} type="search" value={tagQuery} onChange={(event) => { setTagQuery(event.target.value); setTagError(null); }} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); if (tagQuery) setTagQuery(""); else closeTagPicker(); } }} placeholder="Skriv et navn …" maxLength={60} /></span></label>
+            <div className="tag-picker-status" aria-live="polite"><span>{matchingPickerTags.length} treff</span><b>{selectedTags.length} valgt</b></div>
+            {matchingPickerTags.length ? <ul className="tag-picker-list" aria-label="Tilgjengelige merkelapper">
+              {matchingPickerTags.map((tag) => {
+                const selected = wine.tagIds.includes(tag.id);
+                const rowBusy = tagBusyIds.includes(tag.id);
+                return <li key={tag.id}><button type="button" className={selected ? "selected" : ""} aria-pressed={selected} aria-busy={rowBusy} disabled={rowBusy || tagBusy} onClick={() => void toggle(tag)}><span className={`tag-dot tag-dot--${tag.color}`} aria-hidden="true" /><span><b>{tag.name}</b><small>{tag.wineCount} {tag.wineCount === 1 ? "vin" : "viner"}</small></span><span className="tag-picker-check">{rowBusy ? <LoaderCircle className="spin" aria-hidden="true" /> : selected ? <Check aria-hidden="true" /> : null}</span></button></li>;
+              })}
+            </ul> : <p className="tag-picker-empty">{tags.length ? `Ingen merkelapper matcher «${tagQuery.trim()}».` : "Ingen merkelapper ennå. Søk for å opprette den første."}</p>}
+            {normalizedTagSearch && !exactTagMatch && <button className="tag-picker-create" type="button" onClick={() => void createAndAssignTag()} disabled={tagBusy}><Plus aria-hidden="true" /><span><b>Opprett «{tagQuery.trim()}»</b><small>og legg til på denne vinen</small></span>{tagBusy ? <LoaderCircle className="spin" aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}</button>}
+            <button className="primary-button tag-picker-done" type="button" onClick={closeTagPicker}>Ferdig</button>
+          </div>}
+          {tagError && <p className="form-error" role="alert"><AlertTriangle aria-hidden="true" />{tagError}</p>}
+          <p className="sr-only" aria-live="polite">{tagStatusMessage}</p>
         </section>
         {showAddForm && <form className="detail-add-form" id="detail-add-panel" ref={addFormRef} role="region" aria-labelledby="detail-add-heading" onSubmit={add}>
           <div className="detail-add-form__heading"><span className="eyebrow">Ny flaske</span><h3 id="detail-add-heading" tabIndex={-1}>Legg til i vinskapet</h3><p>Datoen er satt til i dag. Pris er valgfritt.</p></div>
