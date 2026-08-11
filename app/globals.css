@@ -315,17 +315,44 @@ select { appearance: none; padding-right: 36px; }
 .accounting-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .accounting-legend i { width: 19px; height: 3px; border-radius: 9px; background: var(--wine); }
 .accounting-legend i.consumed { background: var(--gold); }
+.accounting-legend i.added-event, .accounting-legend i.consumed-event { width: 8px; height: 8px; border-radius: 50%; }
+.accounting-legend i.added-event { background: var(--wine); }
+.accounting-legend i.consumed-event { border: 2px solid var(--gold); background: var(--surface); }
 .accounting-chart-wrap { width: 100%; overflow-x: auto; margin: 8px 0 0; padding-bottom: 2px; overscroll-behavior-inline: contain; }
-.accounting-chart { display: block; width: 100%; min-width: 540px; height: auto; overflow: visible; }
+.accounting-chart-canvas { position: relative; width: 100%; min-width: 540px; }
+.accounting-chart { display: block; width: 100%; height: auto; overflow: visible; }
 .accounting-chart__grid { stroke: var(--line); stroke-width: 1; }
 .accounting-chart__axis { fill: var(--muted); font-family: "Aptos", "Segoe UI", sans-serif; font-size: 12px; stroke: none; }
 .accounting-chart__axis--month { font-size: 11px; text-transform: capitalize; }
 .accounting-chart__line { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .accounting-chart__line--inventory { stroke: var(--wine); }
 .accounting-chart__line--consumed { stroke: var(--gold); }
-.accounting-chart__dot { stroke: var(--surface); stroke-width: 2; vector-effect: non-scaling-stroke; }
-.accounting-chart__dot--inventory { fill: var(--wine); }
-.accounting-chart__dot--consumed { fill: var(--gold); }
+.accounting-chart__no-values { color: var(--muted); }
+.accounting-chart__no-values text { fill: var(--muted); font-family: "Aptos", "Segoe UI", sans-serif; font-size: 12px; stroke: none; }
+.accounting-chart__activity-label { fill: var(--muted); font-family: "Aptos", "Segoe UI", sans-serif; font-size: 9px; font-weight: 700; stroke: none; }
+.accounting-chart__activity-rail { stroke-width: 1.5; stroke-dasharray: 2 5; vector-effect: non-scaling-stroke; }
+.accounting-chart__activity-rail--added { stroke: color-mix(in srgb, var(--wine) 42%, transparent); }
+.accounting-chart__activity-rail--consumed { stroke: color-mix(in srgb, var(--gold) 55%, transparent); }
+.accounting-event-layer { position: absolute; inset: 0; pointer-events: none; }
+.accounting-event-marker { position: absolute; z-index: 1; display: grid; width: 44px; height: 44px; place-items: center; padding: 0; transform: translate(-50%, -50%); border: 0; border-radius: 50%; background: transparent; color: white; pointer-events: auto; }
+.accounting-event-marker:hover, .accounting-event-marker:focus-visible { z-index: 8; }
+.accounting-event-marker:focus-visible { outline: none; }
+.accounting-event-marker__dot { display: grid; width: 27px; height: 27px; place-items: center; border: 2px solid var(--surface); border-radius: 50%; background: var(--wine); box-shadow: 0 2px 8px rgba(59,29,41,.24); transition: transform .15s ease, box-shadow .15s ease; }
+.accounting-event-marker--consumed .accounting-event-marker__dot { background: var(--gold); color: #24170a; }
+.accounting-event-marker:hover .accounting-event-marker__dot { transform: scale(1.08); }
+.accounting-event-marker:focus-visible .accounting-event-marker__dot { box-shadow: 0 0 0 3px var(--surface), 0 0 0 6px color-mix(in srgb, var(--wine) 55%, transparent); }
+.accounting-event-marker--consumed:focus-visible .accounting-event-marker__dot { box-shadow: 0 0 0 3px var(--surface), 0 0 0 6px color-mix(in srgb, var(--gold) 65%, transparent); }
+.accounting-event-marker__dot svg { width: 14px; height: 14px; stroke-width: 2.4; }
+.accounting-event-marker__count { position: absolute; top: 1px; right: 0; display: grid; min-width: 19px; height: 19px; place-items: center; padding: 0 4px; border: 2px solid var(--surface); border-radius: 10px; background: var(--ink); color: var(--surface); font-size: .58rem; font-weight: 850; line-height: 1; }
+.accounting-event-tooltip { position: absolute; bottom: 36px; left: 50%; display: grid; width: 238px; gap: 3px; padding: 11px 12px; transform: translateX(-50%) translateY(4px); border: 1px solid var(--line); border-radius: 13px; background: var(--ink); color: var(--surface); box-shadow: var(--shadow-lg); font-size: .68rem; font-weight: 520; line-height: 1.35; text-align: left; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .12s ease, transform .12s ease, visibility .12s ease; }
+.accounting-event-tooltip--start { right: auto; left: 0; transform: translateY(4px); }
+.accounting-event-tooltip--end { right: 0; left: auto; transform: translateY(4px); }
+.accounting-event-tooltip b { font-size: .75rem; }
+.accounting-event-tooltip__wine { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.accounting-event-tooltip em { margin-top: 3px; color: color-mix(in srgb, var(--surface) 70%, transparent); font-size: .63rem; font-style: normal; }
+.accounting-event-marker:hover .accounting-event-tooltip, .accounting-event-marker:focus-visible .accounting-event-tooltip { transform: translateX(-50%) translateY(0); opacity: 1; visibility: visible; }
+.accounting-event-marker:hover .accounting-event-tooltip--start, .accounting-event-marker:focus-visible .accounting-event-tooltip--start, .accounting-event-marker:hover .accounting-event-tooltip--end, .accounting-event-marker:focus-visible .accounting-event-tooltip--end { transform: translateY(0); }
+.accounting-event-marker.is-tooltip-dismissed .accounting-event-tooltip { opacity: 0; visibility: hidden; }
 .accounting-chart-empty { display: grid; min-height: 210px; place-items: center; align-content: center; gap: 7px; margin-top: 10px; padding: 24px; border: 1px dashed var(--line); border-radius: 16px; background: var(--paper); text-align: center; }
 .accounting-chart-empty > svg { width: 30px; color: var(--wine); }
 .accounting-chart-empty p { max-width: 360px; margin: 0; font-size: .78rem; }
@@ -354,6 +381,30 @@ select { appearance: none; padding-right: 36px; }
 .unpriced-complete > svg { width: 48px; height: 48px; margin-bottom: 14px; padding: 10px; border-radius: 16px; background: var(--sage-soft); color: var(--sage); }
 .unpriced-complete h3 { margin-bottom: 5px; font-family: Georgia, serif; font-size: 1.4rem; font-weight: 500; }
 .unpriced-complete p { margin-bottom: 17px; }
+.accounting-activity-modal { width: min(100%, 720px); }
+.accounting-activity-dialog { display: grid; gap: 14px; padding: 18px; }
+.accounting-activity-summary { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; padding: 15px; border-radius: 17px; background: var(--wine-soft); }
+.accounting-activity-summary--consumed { background: var(--gold-soft); }
+.accounting-activity-summary__icon { display: grid; width: 43px; height: 43px; place-items: center; border-radius: 14px; background: var(--wine); color: white; }
+.accounting-activity-summary--consumed .accounting-activity-summary__icon { background: var(--gold); color: #24170a; }
+.accounting-activity-summary__icon svg { width: 21px; }
+.accounting-activity-summary > div { display: grid; min-width: 0; gap: 2px; }
+.accounting-activity-summary h3 { margin: 0; font-family: Georgia, serif; font-size: 1.35rem; font-weight: 500; }
+.accounting-activity-summary p { margin: 0; font-size: .74rem; }
+.accounting-activity-summary > strong { grid-column: 1 / -1; color: var(--ink); font-family: Georgia, serif; font-size: 1.3rem; font-weight: 500; }
+.accounting-activity-price-note { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 10px 12px; border-radius: 13px; background: var(--gold-soft); font-size: .73rem; line-height: 1.45; }
+.accounting-activity-price-note svg { width: 17px; min-width: 17px; color: var(--gold); }
+.accounting-activity-wines { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; }
+.accounting-activity-wines > li { display: grid; min-width: 0; grid-template-columns: 54px minmax(0, 1fr); align-items: center; gap: 11px; padding: 11px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); }
+.accounting-activity-wines .wine-art { width: 54px; height: 76px; }
+.accounting-activity-wine-copy { display: grid; min-width: 0; gap: 3px; }
+.accounting-activity-wine-copy > span { display: flex; min-width: 0; align-items: center; gap: 8px; }
+.accounting-activity-wine-copy b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.accounting-activity-wine-copy mark { flex: 0 0 auto; padding: 3px 7px; border-radius: 999px; background: var(--wine-soft); color: var(--wine); font-size: .68rem; font-weight: 850; }
+.accounting-activity-wine-copy small, .accounting-activity-wine-copy em { overflow: hidden; color: var(--muted); font-size: .7rem; font-style: normal; text-overflow: ellipsis; white-space: nowrap; }
+.accounting-activity-wine-value { display: flex; grid-column: 1 / -1; align-items: center; justify-content: space-between; gap: 10px; padding-top: 7px; border-top: 1px solid var(--line); }
+.accounting-activity-wine-value b { font-family: Georgia, serif; font-size: 1rem; font-weight: 500; }
+.accounting-activity-wine-value small { color: var(--muted); font-size: .68rem; }
 .members-card__context { margin: -4px 0 13px; color: var(--muted); font-size: .78rem; }
 .member-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .member-list > li { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 9px; border-radius: 13px; background: var(--paper); }
@@ -504,12 +555,6 @@ select { appearance: none; padding-right: 36px; }
 .detail-hero > div { display: flex; flex-direction: column; align-items: start; }
 .detail-hero .eyebrow { margin-top: 13px; }
 .detail-hero h3 { margin: 5px 0 3px; font-family: Georgia, serif; font-size: 1.7rem; font-weight: 500; line-height: 1.05; }
-.detail-name-row { display: flex; width: 100%; min-width: 0; align-items: center; gap: 2px; margin: 5px 0 3px; }
-.detail-hero .detail-name-row h3 { flex: 0 1 auto; min-width: 0; margin: 0; overflow-wrap: anywhere; }
-.detail-name-copy { flex: 0 0 auto; color: var(--muted); }
-.detail-name-copy:hover { color: var(--wine); }
-.detail-name-copy.is-copied { background: var(--sage-soft); color: var(--sage); }
-.detail-name-copy.is-error { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); }
 .detail-hero p { margin: 0; font-size: .85rem; }
 .detail-count { display: flex; align-items: baseline; gap: 6px; margin-top: auto; }
 .detail-count b { font-family: Georgia, serif; font-size: 2rem; font-weight: 500; }
@@ -811,6 +856,10 @@ select { appearance: none; padding-right: 36px; }
   .accounting-note button { grid-column: auto; width: auto; }
   .unpriced-bottle-row { grid-template-columns: 54px minmax(0, 1fr) minmax(245px, .85fr); align-items: center; }
   .unpriced-bottle-row form { grid-column: auto; }
+  .accounting-activity-summary { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .accounting-activity-summary > strong { grid-column: auto; }
+  .accounting-activity-wines > li { grid-template-columns: 54px minmax(0, 1fr) auto; }
+  .accounting-activity-wine-value { display: grid; grid-column: auto; justify-items: end; padding-top: 0; border-top: 0; }
   .invite-card form { grid-template-columns: 1fr auto; align-items: end; }
   .invite-link { grid-template-columns: auto 1fr auto; }
   .invite-link button { grid-column: auto; }
@@ -874,7 +923,7 @@ select { appearance: none; padding-right: 36px; }
 
 @media (max-width: 430px) {
   .accounting-values { grid-template-columns: 1fr; }
-  .accounting-chart { min-width: 500px; }
+  .accounting-chart-canvas { min-width: 500px; }
   .wine-card__main { grid-template-columns: 68px 1fr auto; gap: 10px; }
   .wine-card .wine-art { width: 68px; height: 96px; }
   .wine-card__copy > .eyebrow { font-size: .62rem; }

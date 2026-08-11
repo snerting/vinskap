@@ -53,7 +53,10 @@ import { formatPurchasePriceInput, isPartialPurchasePrice, isValidPurchasePrice 
 import { compareDrinkPriority, getDrinkStatus, type DrinkStatus } from "@/lib/wine-logic";
 import {
   buildAccountingTimeline,
+  filterAccountingActivities,
   filterAccountingTimeline,
+  layoutAccountingActivityMarkers,
+  type AccountingActivity,
   type AccountingMonth,
   type AccountingPeriod,
   type AccountingPoint,
@@ -184,6 +187,7 @@ type AppData = {
     inventoryUnpricedCount: number;
     consumedUnpricedCount: number;
     monthly: AccountingMonth[];
+    activities: AccountingActivity[];
     unpricedBottles: UnpricedBottle[];
   };
   syncedAt?: string;
@@ -312,6 +316,7 @@ async function parseResponse<T>(response: Response): Promise<T> {
 
 function Modal({ title, onClose, children, className = "", closeDisabled = false }: { title: string; onClose: () => void; children: ReactNode; className?: string; closeDisabled?: boolean }) {
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const modalRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   const closeDisabledRef = useRef(closeDisabled);
 
@@ -319,8 +324,33 @@ function Modal({ title, onClose, children, className = "", closeDisabled = false
   useEffect(() => { closeDisabledRef.current = closeDisabled; }, [closeDisabled]);
   useEffect(() => {
     const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const frame = window.requestAnimationFrame(() => closeButtonRef.current?.focus());
-    const handleKey = (event: KeyboardEvent) => event.key === "Escape" && !closeDisabledRef.current && onCloseRef.current();
+    const frame = window.requestAnimationFrame(() => {
+      if (!closeButtonRef.current?.disabled) closeButtonRef.current?.focus();
+      else modalRef.current?.focus();
+    });
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !closeDisabledRef.current) {
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== "Tab" || !modalRef.current) return;
+      const focusable = [...modalRef.current.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+        .filter((element) => element.getAttribute("aria-hidden") !== "true");
+      if (!focusable.length) {
+        event.preventDefault();
+        modalRef.current.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !modalRef.current.contains(document.activeElement))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !modalRef.current.contains(document.activeElement))) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
     document.addEventListener("keydown", handleKey);
     return () => {
       window.cancelAnimationFrame(frame);
@@ -331,7 +361,7 @@ function Modal({ title, onClose, children, className = "", closeDisabled = false
 
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && !closeDisabled && onClose()}>
-      <section className={`modal-card ${className}`} role="dialog" aria-modal="true" aria-label={title}>
+      <section ref={modalRef} className={`modal-card ${className}`} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
         <header className="modal-header">
           <h2>{title}</h2>
           <button ref={closeButtonRef} className="icon-button" type="button" onClick={onClose} aria-label="Lukk" disabled={closeDisabled}>
@@ -1148,40 +1178,153 @@ const accountingPeriodOptions: Array<{ value: AccountingPeriod; label: string; s
   { value: "3y", label: "Siste 3 år", shortLabel: "siste 3 år" },
 ];
 
-function AccountingChart({ points }: { points: AccountingPoint[] }) {
+function accountingActivityCopy(activity: AccountingActivity): string {
+  return activity.kind === "added" ? "Lagt til" : "Drukket";
+}
+
+function accountingBottleCopy(quantity: number): string {
+  return `${quantity} ${quantity === 1 ? "flaske" : "flasker"}`;
+}
+
+function AccountingChart({ points, activities, onSelectActivity }: {
+  points: AccountingPoint[];
+  activities: AccountingActivity[];
+  onSelectActivity: (activity: AccountingActivity) => void;
+}) {
+  const markerRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [activeMarkerIndex, setActiveMarkerIndex] = useState(0);
+  const [hoveredActivityId, setHoveredActivityId] = useState<string | null>(null);
+  const [dismissedTooltipId, setDismissedTooltipId] = useState<string | null>(null);
+  const safeActiveMarkerIndex = Math.min(activeMarkerIndex, Math.max(0, activities.length - 1));
+  useEffect(() => {
+    if (!hoveredActivityId) return;
+    const dismissHoveredTooltip = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDismissedTooltipId(hoveredActivityId);
+    };
+    document.addEventListener("keydown", dismissHoveredTooltip);
+    return () => document.removeEventListener("keydown", dismissHoveredTooltip);
+  }, [hoveredActivityId]);
   const width = 720;
-  const height = 278;
-  const plot = { left: 64, right: 18, top: 18, bottom: 48 };
+  const plot = { left: 64, right: 18, top: 18, height: 200 };
   const plotWidth = width - plot.left - plot.right;
-  const plotHeight = height - plot.top - plot.bottom;
   const maximum = Math.max(1, ...points.flatMap((point) => [point.inventoryValueNokOre, point.consumedValueNokOre]));
   const x = (index: number) => plot.left + (points.length === 1 ? plotWidth / 2 : index / (points.length - 1) * plotWidth);
-  const y = (value: number) => plot.top + plotHeight - value / maximum * plotHeight;
+  const y = (value: number) => plot.top + plot.height - value / maximum * plot.height;
   const line = (key: "inventoryValueNokOre" | "consumedValueNokOre") => points.map((point, index) => `${x(index).toFixed(1)},${y(point[key]).toFixed(1)}`).join(" ");
   const ticks = [1, 0.5, 0];
   const labelIndexes = [...new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])];
-  const showDots = points.length <= 18;
   const hasValue = maximum > 1;
 
-  if (!hasValue) {
+  if (!hasValue && activities.length === 0) {
     return <div className="accounting-chart-empty"><ChartLine aria-hidden="true" /><b>Grafen fylles når priser registreres</b><p>Legg inn kjøpspris på nye flasker for å følge verdien måned for måned.</p></div>;
   }
 
+  const activityX = (activity: AccountingActivity) => {
+    const monthIndex = points.findIndex((point) => point.month === activity.date.slice(0, 7));
+    const center = x(Math.max(0, monthIndex));
+    const monthStart = monthIndex <= 0 ? plot.left : (x(monthIndex - 1) + center) / 2;
+    const monthEnd = monthIndex < 0 || monthIndex >= points.length - 1 ? width - plot.right : (center + x(monthIndex + 1)) / 2;
+    const [year, month, day] = activity.date.split("-").map(Number);
+    const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const dayFraction = (day - 0.5) / daysInMonth;
+    return Math.max(plot.left, Math.min(width - plot.right, monthStart + (monthEnd - monthStart) * dayFraction));
+  };
+
+  const markerSeparation = 66;
+  const layoutKind = (kind: AccountingActivity["kind"]) => {
+    const kindActivities = activities.filter((activity) => activity.kind === kind);
+    const activityById = new Map(kindActivities.map((activity) => [activity.id, activity]));
+    return layoutAccountingActivityMarkers(
+      kindActivities.map((activity) => ({ id: activity.id, x: activityX(activity) })),
+      markerSeparation,
+    ).map((marker) => ({ ...marker, activity: activityById.get(marker.id)! }));
+  };
+  const addedLayout = layoutKind("added");
+  const consumedLayout = layoutKind("consumed");
+  const addedRows = Math.max(1, ...addedLayout.map((item) => item.row + 1));
+  const consumedRows = Math.max(1, ...consumedLayout.map((item) => item.row + 1));
+  const addedStartY = plot.top + plot.height + 34;
+  const consumedStartY = addedStartY + addedRows * markerSeparation;
+  const monthLabelY = consumedStartY + consumedRows * markerSeparation + 18;
+  const height = monthLabelY + 14;
+  const positions = new Map([
+    ...addedLayout.map((item) => [item.activity.id, { x: item.x, y: addedStartY + item.row * markerSeparation }] as const),
+    ...consumedLayout.map((item) => [item.activity.id, { x: item.x, y: consumedStartY + item.row * markerSeparation }] as const),
+  ]);
+
+  const moveMarkerFocus = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") nextIndex = Math.min(activities.length - 1, index + 1);
+    if (event.key === "ArrowLeft" || event.key === "ArrowUp") nextIndex = Math.max(0, index - 1);
+    if (event.key === "Home") nextIndex = 0;
+    if (event.key === "End") nextIndex = activities.length - 1;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      setDismissedTooltipId(activities[index]?.id ?? null);
+      return;
+    }
+    if (nextIndex !== null) {
+      event.preventDefault();
+      setActiveMarkerIndex(nextIndex);
+      markerRefs.current[nextIndex]?.focus();
+    }
+  };
+
   return (
     <div className="accounting-chart-wrap">
-      <svg className="accounting-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Linjegraf med lagerverdi ved månedsslutt og verdien av vin drukket hver måned">
-        {ticks.map((tick) => {
-          const tickY = y(maximum * tick);
-          return <g key={tick}><line className="accounting-chart__grid" x1={plot.left} x2={width - plot.right} y1={tickY} y2={tickY} /><text className="accounting-chart__axis" x={plot.left - 10} y={tickY + 4} textAnchor="end">{displayCompactAccountingValue(maximum * tick)}</text></g>;
-        })}
-        <polyline className="accounting-chart__line accounting-chart__line--inventory" points={line("inventoryValueNokOre")} />
-        <polyline className="accounting-chart__line accounting-chart__line--consumed" points={line("consumedValueNokOre")} />
-        {showDots && points.map((point, index) => <g key={point.month}>
-          <circle className="accounting-chart__dot accounting-chart__dot--inventory" cx={x(index)} cy={y(point.inventoryValueNokOre)} r="4"><title>{`${displayAccountingMonth(point.month, true)}: ${displayAccountingValue(point.inventoryValueNokOre)} på lager`}</title></circle>
-          <circle className="accounting-chart__dot accounting-chart__dot--consumed" cx={x(index)} cy={y(point.consumedValueNokOre)} r="4"><title>{`${displayAccountingMonth(point.month, true)}: ${displayAccountingValue(point.consumedValueNokOre)} drukket`}</title></circle>
-        </g>)}
-        {labelIndexes.map((index) => <text className="accounting-chart__axis accounting-chart__axis--month" key={points[index].month} x={x(index)} y={height - 14} textAnchor={index === 0 ? "start" : index === points.length - 1 ? "end" : "middle"}>{displayAccountingMonth(points[index].month, true)}</text>)}
-      </svg>
+      <div className="accounting-chart-canvas">
+        <svg className="accounting-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Linjegraf med lagerverdi ved månedsslutt og verdien av vin drukket hver måned">
+          {hasValue ? <>
+            {ticks.map((tick) => {
+              const tickY = y(maximum * tick);
+              return <g key={tick}><line className="accounting-chart__grid" x1={plot.left} x2={width - plot.right} y1={tickY} y2={tickY} /><text className="accounting-chart__axis" x={plot.left - 10} y={tickY + 4} textAnchor="end">{displayCompactAccountingValue(maximum * tick)}</text></g>;
+            })}
+            <polyline className="accounting-chart__line accounting-chart__line--inventory" points={line("inventoryValueNokOre")} />
+            <polyline className="accounting-chart__line accounting-chart__line--consumed" points={line("consumedValueNokOre")} />
+          </> : <g className="accounting-chart__no-values"><ChartLine x={width / 2 - 12} y={82} width="24" height="24" aria-hidden="true" /><text x={width / 2} y={124} textAnchor="middle">Ingen priser registrert ennå</text></g>}
+          <text className="accounting-chart__activity-label" x={plot.left - 10} y={addedStartY + 4} textAnchor="end">Lagt til</text>
+          {Array.from({ length: addedRows }, (_, row) => <line className="accounting-chart__activity-rail accounting-chart__activity-rail--added" x1={plot.left} x2={width - plot.right} y1={addedStartY + row * markerSeparation} y2={addedStartY + row * markerSeparation} key={`added-rail-${row}`} />)}
+          <text className="accounting-chart__activity-label" x={plot.left - 10} y={consumedStartY + 4} textAnchor="end">Drukket</text>
+          {Array.from({ length: consumedRows }, (_, row) => <line className="accounting-chart__activity-rail accounting-chart__activity-rail--consumed" x1={plot.left} x2={width - plot.right} y1={consumedStartY + row * markerSeparation} y2={consumedStartY + row * markerSeparation} key={`consumed-rail-${row}`} />)}
+          {labelIndexes.map((index) => <text className="accounting-chart__axis accounting-chart__axis--month" key={points[index].month} x={x(index)} y={monthLabelY} textAnchor={index === 0 ? "start" : index === points.length - 1 ? "end" : "middle"}>{displayAccountingMonth(points[index].month, true)}</text>)}
+        </svg>
+        <div className="accounting-event-layer" aria-label="Flaskeaktiviteter">
+          {activities.map((activity, index) => {
+            const position = positions.get(activity.id) ?? { x: activityX(activity), y: addedStartY };
+            const tooltipId = `accounting-activity-tooltip-${index}`;
+            const visibleWines = activity.wines.slice(0, 2);
+            const moreWines = activity.wines.length - visibleWines.length;
+            const placement = position.x < width * 0.3 ? "start" : position.x > width * 0.7 ? "end" : "middle";
+            const wineSummary = activity.wines.map((wine) => `${wine.name} ${wine.vintage}, ${accountingBottleCopy(wine.quantity)}`).join(". ");
+            return <button
+              ref={(element) => { markerRefs.current[index] = element; }}
+              className={`accounting-event-marker accounting-event-marker--${activity.kind}${dismissedTooltipId === activity.id ? " is-tooltip-dismissed" : ""}`}
+              style={{ left: `${position.x / width * 100}%`, top: `${position.y / height * 100}%` }}
+              type="button"
+              tabIndex={index === safeActiveMarkerIndex ? 0 : -1}
+              onClick={() => { setActiveMarkerIndex(index); onSelectActivity(activity); }}
+              onFocus={() => { setActiveMarkerIndex(index); setDismissedTooltipId(null); }}
+              onMouseEnter={() => { setHoveredActivityId(activity.id); setDismissedTooltipId(null); }}
+              onMouseLeave={() => { setHoveredActivityId(null); setDismissedTooltipId(null); }}
+              onKeyDown={(event) => moveMarkerFocus(event, index)}
+              aria-label={`${accountingActivityCopy(activity)} ${accountingBottleCopy(activity.quantity)} ${displayDate(activity.date)}. ${wineSummary}`}
+              aria-describedby={tooltipId}
+              key={activity.id}
+            >
+              <span className="accounting-event-marker__dot" aria-hidden="true">{activity.kind === "added" ? <Plus /> : <WineIcon />}</span>
+              {activity.quantity > 1 && <span className="accounting-event-marker__count" aria-hidden="true">{activity.quantity}</span>}
+              <span className={`accounting-event-tooltip accounting-event-tooltip--${placement}`} id={tooltipId} role="tooltip">
+                <b>{displayDate(activity.date)}</b>
+                <span>{accountingActivityCopy(activity)} · {accountingBottleCopy(activity.quantity)} · {activity.wines.length} {activity.wines.length === 1 ? "vin" : "viner"}</span>
+                {visibleWines.map((wine) => <span className="accounting-event-tooltip__wine" key={wine.vintageId}>{wine.name} {wine.vintage}{wine.quantity > 1 ? ` ×${wine.quantity}` : ""}</span>)}
+                {moreWines > 0 && <span>… og {moreWines} {moreWines === 1 ? "vin til" : "viner til"}</span>}
+                <em>Velg for detaljer</em>
+              </span>
+            </button>;
+          })}
+        </div>
+      </div>
     </div>
   );
 }
@@ -1281,11 +1424,44 @@ function UnpricedBottlesDialog({ bottles, action, refresh, onClose }: { bottles:
   );
 }
 
+function AccountingActivityDialog({ activity, onClose }: { activity: AccountingActivity; onClose: () => void }) {
+  const actionCopy = accountingActivityCopy(activity);
+  const actorCopy = activity.kind === "added" ? "Lagt til av" : "Drukket av";
+  return (
+    <Modal title={`${actionCopy} ${displayDate(activity.date)}`} onClose={onClose} className="accounting-activity-modal">
+      <div className="accounting-activity-dialog">
+        <header className={`accounting-activity-summary accounting-activity-summary--${activity.kind}`}>
+          <span className="accounting-activity-summary__icon">{activity.kind === "added" ? <Plus aria-hidden="true" /> : <WineIcon aria-hidden="true" />}</span>
+          <div><span className="eyebrow">{actionCopy}</span><h3>{accountingBottleCopy(activity.quantity)}</h3><p>{activity.wines.length} {activity.wines.length === 1 ? "vin" : "ulike viner"} denne dagen</p></div>
+          <strong>{activity.valueNokOre > 0 ? displayAccountingValue(activity.valueNokOre) : "Ingen pris"}</strong>
+        </header>
+        {activity.unpricedQuantity > 0 && <p className="accounting-activity-price-note"><Info aria-hidden="true" /> {activity.unpricedQuantity} {activity.unpricedQuantity === 1 ? "flaske mangler pris" : "flasker mangler pris"}. Summen viser bare kjente priser.</p>}
+        <ul className="accounting-activity-wines" aria-label={`${actionCopy} denne dagen`}>
+          {activity.wines.map((wine) => <li key={wine.vintageId}>
+            <WineArtwork wine={wine} size="small" />
+            <div className="accounting-activity-wine-copy">
+              <span><b>{wine.name}</b><mark>×{wine.quantity}</mark></span>
+              <small>{wine.vintage} · {wine.producer || "Produsent ikke oppgitt"}</small>
+              <em>{actorCopy} {wine.actors.length ? wine.actors.join(", ") : "ukjent bruker"}</em>
+            </div>
+            <div className="accounting-activity-wine-value">
+              <b>{wine.valueNokOre > 0 ? displayAccountingValue(wine.valueNokOre) : "—"}</b>
+              {wine.unpricedQuantity > 0 && <small>{wine.unpricedQuantity} uten pris</small>}
+            </div>
+          </li>)}
+        </ul>
+      </div>
+    </Modal>
+  );
+}
+
 function WineAccounting({ data, action, refresh }: { data: AppData; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void> }) {
   const [period, setPeriod] = useState<AccountingPeriod>("all");
   const [showUnpriced, setShowUnpriced] = useState(false);
+  const [selectedActivity, setSelectedActivity] = useState<AccountingActivity | null>(null);
   const allPoints = useMemo(() => buildAccountingTimeline(data.accounting.monthly), [data.accounting.monthly]);
   const points = useMemo(() => filterAccountingTimeline(allPoints, period), [allPoints, period]);
+  const activities = useMemo(() => filterAccountingActivities(data.accounting.activities ?? [], points), [data.accounting.activities, points]);
   const consumedValue = points.reduce((total, point) => total + point.consumedValueNokOre, 0);
   const periodCopy = accountingPeriodOptions.find((option) => option.value === period)?.shortLabel ?? "valgt periode";
   const unpricedCount = data.accounting.inventoryUnpricedCount + data.accounting.consumedUnpricedCount;
@@ -1300,10 +1476,11 @@ function WineAccounting({ data, action, refresh }: { data: AppData; action: <T>(
         <article><span className="accounting-value-icon accounting-value-icon--inventory"><WineIcon aria-hidden="true" /></span><div><small>Verdi på lager</small><strong>{displayAccountingValue(data.accounting.inventoryValueNokOre)}</strong><em>Nå · {data.stats.available} {data.stats.available === 1 ? "flaske" : "flasker"}</em></div></article>
         <article><span className="accounting-value-icon accounting-value-icon--consumed"><ChartLine aria-hidden="true" /></span><div><small>Verdi drukket</small><strong>{displayAccountingValue(consumedValue)}</strong><em>{periodCopy.charAt(0).toUpperCase() + periodCopy.slice(1)}</em></div></article>
       </div>
-      <div className="accounting-chart-heading"><div><b>Beløp per måned</b><small>Lagerverdi ved månedsslutt og drukket verdi i måneden</small></div><div className="accounting-legend" aria-label="Forklaring"><span><i className="inventory" /> På lager</span><span><i className="consumed" /> Drukket</span></div></div>
-      <AccountingChart points={points} />
+      <div className="accounting-chart-heading"><div><b>Beløp og aktivitet</b><small>Linjene viser månedsverdier. Prikkene viser når flasker ble lagt til eller drukket.</small></div><div className="accounting-legend" aria-label="Forklaring"><span><i className="inventory" /> På lager</span><span><i className="consumed" /> Drukket verdi</span><span><i className="added-event" /> Lagt til</span><span><i className="consumed-event" /> Drukket</span></div></div>
+      <AccountingChart points={points} activities={activities} onSelectActivity={setSelectedActivity} />
       {unpricedCount > 0 && <div className="accounting-note"><Info aria-hidden="true" /><span><b>{unpricedCount} {unpricedCount === 1 ? "flaske mangler" : "flasker mangler"} pris</b><small>Disse er ikke med i beløpene ennå.</small></span><button className="secondary-button secondary-button--compact" type="button" onClick={() => setShowUnpriced(true)}>Finn flaskene</button></div>}
       {showUnpriced && <UnpricedBottlesDialog bottles={data.accounting.unpricedBottles} action={action} refresh={refresh} onClose={() => setShowUnpriced(false)} />}
+      {selectedActivity && <AccountingActivityDialog activity={selectedActivity} onClose={() => setSelectedActivity(null)} />}
     </section>
   );
 }
@@ -1660,7 +1837,6 @@ function TagManagerScreen({ tags, cellarName, action, refresh, onBack, onShowTag
 function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClose, onDrink, onRate }: { wine: Wine; cellarId: string; tags: Tag[]; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void>; consumption?: Consumption | null; onClose: () => void; onDrink: (wine: Wine) => void; onRate: (item: Consumption) => void }) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [nameCopyStatus, setNameCopyStatus] = useState<"idle" | "copied" | "error">("idle");
   const [imageBusy, setImageBusy] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
   const [showMoreInfo, setShowMoreInfo] = useState(false);
@@ -1681,11 +1857,7 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
   const removeFormRef = useRef<HTMLFormElement | null>(null);
   const tagPickerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const tagSearchInputRef = useRef<HTMLInputElement | null>(null);
-  const nameCopyResetRef = useRef<number | null>(null);
   const [form, setForm] = useState({ name: wine.name, producer: wine.producer ?? "", wineType: wine.wineType, country: wine.country ?? "", region: wine.region ?? "", grapes: wine.grapes.join(", "), drinkStart: wine.drinkStart ?? "", drinkEnd: wine.drinkEnd ?? "" });
-  useEffect(() => () => {
-    if (nameCopyResetRef.current !== null) window.clearTimeout(nameCopyResetRef.current);
-  }, []);
   useEffect(() => {
     const panel = showAddForm ? addFormRef.current : showRemoveForm ? removeFormRef.current : null;
     if (!panel) return;
@@ -1696,20 +1868,6 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
     });
     return () => window.cancelAnimationFrame(frame);
   }, [showAddForm, showRemoveForm]);
-  const copyWineName = async () => {
-    if (nameCopyResetRef.current !== null) window.clearTimeout(nameCopyResetRef.current);
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error("Clipboard API unavailable");
-      await navigator.clipboard.writeText(wine.name);
-      setNameCopyStatus("copied");
-    } catch {
-      setNameCopyStatus("error");
-    }
-    nameCopyResetRef.current = window.setTimeout(() => {
-      setNameCopyStatus("idle");
-      nameCopyResetRef.current = null;
-    }, 1800);
-  };
   const save = async (event: FormEvent) => {
     event.preventDefault(); setBusy(true);
     try { await action({ action: "updateWine", vintageId: wine.vintageId, ...form, grapes: form.grapes }); await refresh(true); setEditing(false); }
@@ -1868,7 +2026,7 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
   const exactTagMatch = normalizedTagSearch ? tags.find((tag) => tagNamesMatch(tag.name, tagQuery)) : undefined;
   return (
     <Modal title={`${wine.name} ${wine.vintage}`} onClose={onClose} className="wine-detail-modal">
-      <div className="detail-hero"><WineArtwork wine={wine} size="large" /><div><StatusPill wine={wine} /><span className="eyebrow">{wineTypeCopy[wine.wineType]} · {wine.vintage}</span><div className="detail-name-row"><h3>{wine.name}</h3><button className={`icon-button detail-name-copy ${nameCopyStatus === "copied" ? "is-copied" : nameCopyStatus === "error" ? "is-error" : ""}`} type="button" onClick={() => void copyWineName()} aria-label={`Kopier navnet «${wine.name}»`} title={nameCopyStatus === "copied" ? "Kopiert" : nameCopyStatus === "error" ? "Kunne ikke kopiere – prøv igjen" : "Kopier navn"}>{nameCopyStatus === "copied" ? <Check aria-hidden="true" /> : nameCopyStatus === "error" ? <AlertTriangle aria-hidden="true" /> : <Copy aria-hidden="true" />}</button></div><span className="sr-only" role="status" aria-live="polite">{nameCopyStatus === "copied" ? "Navnet er kopiert." : nameCopyStatus === "error" ? "Navnet kunne ikke kopieres. Prøv igjen." : ""}</span><p>{wine.producer || "Produsent ikke oppgitt"}</p><div className="detail-count"><b>{wine.availableCount}</b><span>flasker på lager</span></div></div></div>
+      <div className="detail-hero"><WineArtwork wine={wine} size="large" /><div><StatusPill wine={wine} /><span className="eyebrow">{wineTypeCopy[wine.wineType]} · {wine.vintage}</span><h3>{wine.name}</h3><p>{wine.producer || "Produsent ikke oppgitt"}</p><div className="detail-count"><b>{wine.availableCount}</b><span>flasker på lager</span></div></div></div>
       <section className="detail-image-manager" aria-label="Oversiktsbilde">
         <div><b>Frontetikett i oversikten</b></div>
         <div className="detail-image-manager__actions">

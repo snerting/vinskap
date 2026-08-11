@@ -85,3 +85,46 @@ test("frames the former active-cellar card as a member overview", async () => {
   assert.match(memberCard, /member-list__owner/);
   assert.doesNotMatch(memberCard, />Aktivt vinskap</);
 });
+
+test("provides accessible accounting activity markers and a bottle detail dialog", async () => {
+  const source = await readFile(new URL("../app/VinskapetApp.tsx", import.meta.url), "utf8");
+  const chartStart = source.indexOf("function AccountingChart(");
+  const chartEnd = source.indexOf("function BottleInfoCard(", chartStart);
+  const chartSource = source.slice(chartStart, chartEnd);
+  const dialogStart = source.indexOf("function AccountingActivityDialog(");
+  const dialogEnd = source.indexOf("function WineAccounting(", dialogStart);
+  const dialogSource = source.slice(dialogStart, dialogEnd);
+
+  assert.notEqual(chartStart, -1, "expected the interactive accounting chart");
+  assert.match(chartSource, /accounting-event-marker--\$\{activity\.kind\}/);
+  assert.match(chartSource, /role="tooltip"/);
+  assert.match(chartSource, /onKeyDown=\{\(event\) => moveMarkerFocus/);
+  assert.match(chartSource, /aria-describedby=\{tooltipId\}/);
+  assert.match(chartSource, /layoutAccountingActivityMarkers/);
+  assert.match(chartSource, /markerSeparation = 66/);
+  assert.match(chartSource, /tabIndex=\{index === safeActiveMarkerIndex \? 0 : -1\}/);
+  assert.match(chartSource, /is-tooltip-dismissed/);
+  assert.match(chartSource, />Velg for detaljer</);
+  assert.match(chartSource, /accounting-chart__activity-rail--added/);
+  assert.match(chartSource, /accounting-chart__activity-rail--consumed/);
+  assert.doesNotMatch(chartSource, /accounting-chart__dot/);
+
+  assert.notEqual(dialogStart, -1, "expected an accounting activity dialog");
+  assert.match(dialogSource, /<Modal title=/);
+  assert.match(dialogSource, /<WineArtwork wine=\{wine\}/);
+  assert.match(dialogSource, /×\{wine\.quantity\}/);
+  assert.match(dialogSource, /wine\.actors\.join/);
+});
+
+test("traps keyboard focus inside modal overlays", async () => {
+  const source = await readFile(new URL("../app/VinskapetApp.tsx", import.meta.url), "utf8");
+  const modalStart = source.indexOf("function Modal(");
+  const modalEnd = source.indexOf("function WineArtwork(", modalStart);
+  const modalSource = source.slice(modalStart, modalEnd);
+
+  assert.match(modalSource, /event\.key !== "Tab"/);
+  assert.match(modalSource, /querySelectorAll<HTMLElement>/);
+  assert.match(modalSource, /last\.focus\(\)/);
+  assert.match(modalSource, /first\.focus\(\)/);
+  assert.match(modalSource, /aria-modal="true"/);
+});

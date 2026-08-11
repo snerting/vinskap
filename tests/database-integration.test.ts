@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import initSqlJs from "sql.js";
+import { ACCOUNTING_ACTIVITY_SQL, normalizeAccountingActivityQueryRows } from "../lib/accounting-activity-query";
+import { buildAccountingActivities } from "../lib/wine-accounting";
 
 async function applyMigration(db: { run(sql: string): unknown }, name: string): Promise<void> {
   const migrationDirectory = new URL("../drizzle/", import.meta.url);
@@ -365,6 +367,96 @@ test("wine accounting totals and monthly values use purchase and consumption dat
     WHERE id = 'available-unpriced' AND cellar_id = 'c1' AND status IN ('available', 'consumed')`);
   assert.equal(db.exec("SELECT price_nok_ore FROM bottles WHERE id = 'available-unpriced'")[0].values[0][0], 19900);
   assert.equal(db.exec("SELECT price_nok_ore FROM bottles WHERE id = 'other-cellar'")[0].values[0][0], 90000);
+  db.close();
+});
+
+test("accounting activity query groups bottles by day, wine and actor without cellar leakage", async () => {
+  const db = await database();
+  db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','ada@example.no','Ada'),('u2','bjorn@example.no','Bjørn')");
+  db.run("INSERT INTO cellars (id,name,created_by) VALUES ('c1','Ada sitt','u1'),('c2','Bjørn sitt','u2')");
+  db.run(`INSERT INTO wine_products (id,cellar_id,barcode,name,producer,wine_type,image_url)
+    VALUES ('p1','c1','11111111','Alfavinen','Produsent A','red','/api/label-images/front-a'),
+           ('p2','c1','22222222','Betavinen',NULL,'white',NULL),
+           ('p3','c2','33333333','Skjult vin','Produsent C','sparkling','/api/label-images/front-c')`);
+  db.run(`INSERT INTO wine_vintages (id,product_id,vintage_label)
+    VALUES ('v1','p1','2020'),('v2','p2','2021'),('v3','p3','2022')`);
+  db.run(`INSERT INTO bottles
+    (id,cellar_id,vintage_id,status,added_by,added_at,purchase_date,price_nok_ore,
+      consumed_by,consumed_at,consumption_id,removed_by,removed_at,removal_reason)
+    VALUES
+      ('b1','c1','v1','consumed','u1','2026-08-02 08:00:00','2026-01-01',10000,
+        'u1','2026-09-01 08:00:00','consume-1',NULL,NULL,NULL),
+      ('b2','c1','v1','consumed','u1','2026-08-02T18:30:00.000Z','2026-02-01',0,
+        'u1','2026-09-01 09:00:00','consume-2',NULL,NULL,NULL),
+      ('b3','c1','v1','removed','u1','2026-08-02 20:00:00','2026-03-01',25000,
+        NULL,NULL,NULL,'u1','2026-08-08 12:00:00','given_away'),
+      ('b4','c1','v1','consumed','u2','2026-08-02 21:00:00','2026-04-01',12000,
+        'u2','2026-09-02 08:00:00','consume-3',NULL,NULL,NULL),
+      ('b5','c1','v2','available','u1','2026-08-02 22:00:00','2026-05-01',0,
+        NULL,NULL,NULL,NULL,NULL,NULL),
+      ('b6','c1','v1','available','u1','2026-08-03 08:00:00','2026-06-01',7000,
+        NULL,NULL,NULL,NULL,NULL,NULL),
+      ('b7','c2','v3','consumed','u2','2026-08-02 08:00:00','2026-07-01',50000,
+        'u2','2026-08-10 08:00:00','consume-other',NULL,NULL,NULL),
+      ('b-cross-product','c1','v3','consumed','u1','2026-08-02 08:00:00','2026-07-02',60000,
+        'u1','2026-08-10 09:00:00','consume-cross-product',NULL,NULL,NULL),
+      ('b-cross-bottle','c2','v3','consumed','u2','2026-08-02 08:00:00','2026-07-03',70000,
+        'u2','2026-08-10 10:00:00','consume-cross-bottle',NULL,NULL,NULL)`);
+  db.run(`INSERT INTO consumptions (id,cellar_id,bottle_id,user_id,consumed_at)
+    VALUES ('consume-1','c1','b1','u1','2026-08-10 09:00:00'),
+           ('consume-2','c1','b2','u1','2026-08-10T21:30:00.000Z'),
+           ('consume-3','c1','b4','u2','2026-08-10 22:00:00'),
+           ('consume-other','c2','b7','u2','2026-08-10 08:00:00'),
+           ('consume-cross-product','c1','b-cross-product','u1','2026-08-10 09:00:00'),
+           ('consume-cross-bottle','c1','b-cross-bottle','u1','2026-08-10 10:00:00')`);
+
+  const statement = db.prepare(ACCOUNTING_ACTIVITY_SQL);
+  statement.bind(["c1", "c1", "c1", "c1", "c1"]);
+  const rows: Record<string, unknown>[] = [];
+  while (statement.step()) rows.push(statement.getAsObject());
+  statement.free();
+
+  assert.equal(rows.some((row) => row.name === "Skjult vin"), false);
+  const activities = buildAccountingActivities(normalizeAccountingActivityQueryRows(rows));
+  assert.deepEqual(activities.map((activity) => ({
+    id: activity.id,
+    actors: activity.actors,
+    quantity: activity.quantity,
+    valueNokOre: activity.valueNokOre,
+    unpricedQuantity: activity.unpricedQuantity,
+    wines: activity.wines.map((wine) => ({
+      name: wine.name,
+      vintage: wine.vintage,
+      actors: wine.actors,
+      quantity: wine.quantity,
+      valueNokOre: wine.valueNokOre,
+      unpricedQuantity: wine.unpricedQuantity,
+    })),
+  })), [
+    {
+      id: "added:2026-08-02", actors: ["Ada", "Bjørn"], quantity: 4,
+      valueNokOre: 47000, unpricedQuantity: 1,
+      wines: [{ name: "Alfavinen", vintage: "2020", actors: ["Ada", "Bjørn"], quantity: 4, valueNokOre: 47000, unpricedQuantity: 1 }],
+    },
+    {
+      id: "added:2026-08-03", actors: ["Ada"], quantity: 2,
+      valueNokOre: 7000, unpricedQuantity: 1,
+      wines: [
+        { name: "Alfavinen", vintage: "2020", actors: ["Ada"], quantity: 1, valueNokOre: 7000, unpricedQuantity: 0 },
+        { name: "Betavinen", vintage: "2021", actors: ["Ada"], quantity: 1, valueNokOre: 0, unpricedQuantity: 1 },
+      ],
+    },
+    {
+      id: "consumed:2026-08-10", actors: ["Ada"], quantity: 2,
+      valueNokOre: 10000, unpricedQuantity: 1,
+      wines: [{ name: "Alfavinen", vintage: "2020", actors: ["Ada"], quantity: 2, valueNokOre: 10000, unpricedQuantity: 1 }],
+    },
+    {
+      id: "consumed:2026-08-11", actors: ["Bjørn"], quantity: 1,
+      valueNokOre: 12000, unpricedQuantity: 0,
+      wines: [{ name: "Alfavinen", vintage: "2020", actors: ["Bjørn"], quantity: 1, valueNokOre: 12000, unpricedQuantity: 0 }],
+    },
+  ]);
   db.close();
 });
 

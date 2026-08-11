@@ -1,4 +1,6 @@
 import { seedDemoCellar } from "@/db/runtime";
+import { ACCOUNTING_ACTIVITY_SQL, normalizeAccountingActivityQueryRows } from "@/lib/accounting-activity-query";
+import { buildAccountingActivities } from "@/lib/wine-accounting";
 import { safeJsonList } from "@/lib/wine-logic";
 import { normalizeFoodPairings, normalizeServingStyle } from "@/lib/wine-profile";
 import { ensureAppUser, getAppUser, jsonError } from "@/lib/server-auth";
@@ -78,12 +80,23 @@ export async function GET(request: Request) {
           inventoryUnpricedCount: 0,
           consumedUnpricedCount: 0,
           monthly: [],
+          activities: [],
           unpricedBottles: [],
         },
       });
     }
 
-    const [membersResult, winesResult, consumedResult, tagsResult, statsResult, availableBottlesResult, accountingResult, unpricedBottlesResult] = await database.batch([
+    const [
+      membersResult,
+      winesResult,
+      consumedResult,
+      tagsResult,
+      statsResult,
+      availableBottlesResult,
+      accountingResult,
+      accountingActivityResult,
+      unpricedBottlesResult,
+    ] = await database.batch([
       database.prepare(`SELECT u.id, u.email, u.display_name AS displayName, m.joined_at AS joinedAt
         FROM memberships m JOIN users u ON u.id = m.user_id
         WHERE m.cellar_id = ? ORDER BY m.joined_at ASC`).bind(cellar.id),
@@ -159,6 +172,8 @@ export async function GET(request: Request) {
           FROM bottles WHERE cellar_id = ? AND status = 'removed' AND removed_at IS NOT NULL
         ) WHERE month IS NOT NULL AND month <> '' GROUP BY kind, month ORDER BY month ASC, kind ASC`)
         .bind(cellar.id, cellar.id, cellar.id),
+      database.prepare(ACCOUNTING_ACTIVITY_SQL)
+        .bind(cellar.id, cellar.id, cellar.id, cellar.id, cellar.id),
       database.prepare(`SELECT
           b.id AS bottleId, b.status, b.purchase_date AS purchaseDate,
           COALESCE(c.consumed_at, b.consumed_at) AS consumedAt,
@@ -220,6 +235,9 @@ export async function GET(request: Request) {
       if (row.kind === "removed") item.removedValueNokOre = value;
       accountingByMonth.set(month, item);
     }
+    const accountingActivities = buildAccountingActivities(
+      normalizeAccountingActivityQueryRows(list(accountingActivityResult as D1Result<Record<string, unknown>>)),
+    );
 
     return Response.json({
       user: { id: user.userId, email: user.email, displayName: user.displayName, isDemo: user.isDemo },
@@ -236,6 +254,7 @@ export async function GET(request: Request) {
         inventoryUnpricedCount: Number(statsRow.inventoryUnpricedCount ?? 0),
         consumedUnpricedCount: Number(statsRow.consumedUnpricedCount ?? 0),
         monthly: [...accountingByMonth.values()],
+        activities: accountingActivities,
         unpricedBottles: list(unpricedBottlesResult as D1Result<Record<string, unknown>>),
       },
       syncedAt: new Date().toISOString(),
