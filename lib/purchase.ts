@@ -32,6 +32,10 @@ export function isValidPurchaseDate(value: unknown): value is string {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === candidate;
 }
 
+export function stableMiddayTimestamp(value: unknown): string | null {
+  return isValidPurchaseDate(value) ? `${value}T12:00:00.000Z` : null;
+}
+
 export function isPartialPurchasePrice(value: string): boolean {
   const candidate = value.trim();
   return candidate === "" || partialPurchasePricePattern.test(candidate);

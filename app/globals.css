@@ -552,7 +552,7 @@ select { appearance: none; padding-right: 36px; }
 .purchase-fields--compact { margin: 14px 0; padding: 13px; }
 
 .detail-hero { display: grid; grid-template-columns: 112px 1fr; gap: 18px; padding: 24px 20px; background: linear-gradient(145deg, #f7f1ec, #eee4de); }
-.detail-hero > div { display: flex; flex-direction: column; align-items: start; }
+.detail-hero > div { display: flex; min-width: 0; flex-direction: column; align-items: start; }
 .detail-hero .eyebrow { margin-top: 13px; }
 .detail-hero h3 { margin: 5px 0 3px; font-family: Georgia, serif; font-size: 1.7rem; font-weight: 500; line-height: 1.05; }
 .detail-name-row { display: flex; width: 100%; min-width: 0; align-items: center; gap: 2px; margin: 5px 0 3px; }
@@ -600,8 +600,13 @@ select { appearance: none; padding-right: 36px; }
 .wine-profile-section { margin: 0 20px 14px; padding: 17px; border: 1px solid var(--line); border-radius: 18px; background: var(--paper); }
 .wine-profile-section .section-heading { margin-bottom: 13px; }
 .wine-profile-section .section-heading h3 { margin-top: 4px; font-family: Georgia, serif; font-size: 1.3rem; font-weight: 500; }
-.profile-ai-badge { display: inline-flex; flex: none; align-items: center; gap: 4px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: .62rem; font-weight: 750; letter-spacing: .01em; }
+.profile-ai-badge { display: inline-flex; flex: none; max-width: 100%; align-items: center; gap: 4px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: .62rem; font-weight: 750; letter-spacing: .01em; line-height: 1.25; white-space: normal; }
 .profile-ai-badge svg { width: 12px; height: 12px; color: var(--wine); }
+.profile-ai-badge--updated { border-color: color-mix(in srgb, var(--gold) 38%, var(--line)); background: var(--gold-soft); color: var(--gold); }
+.profile-ai-badge--updated svg { color: currentColor; }
+.detail-ai-badge { align-self: flex-start; margin-top: 8px; }
+.wine-profile-section .section-heading { flex-wrap: wrap; align-items: flex-start; }
+.wine-profile-empty { margin: 0; padding: 12px; border: 1px dashed var(--line); border-radius: 13px; background: var(--surface); color: var(--muted); font-size: .8rem; line-height: 1.5; }
 .wine-care-grid { display: grid; gap: 9px; margin-bottom: 13px; }
 .wine-care-grid > div { padding: 12px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); }
 .wine-care-grid > div > span { display: flex; align-items: center; gap: 7px; color: var(--wine); font-size: .8rem; }
@@ -634,8 +639,9 @@ select { appearance: none; padding-right: 36px; }
 .detail-more-heading h3 { margin: 4px 0 13px; font-family: Georgia, serif; font-size: 1.25rem; font-weight: 500; }
 .detail-more-heading--record { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
 .bottle-info-list { display: grid; gap: 9px; }
-.bottle-info-card { padding: 12px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); }
-.bottle-info-card__heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.bottle-info-card { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); }
+.bottle-info-card.is-editing { border-color: color-mix(in srgb, var(--wine) 38%, var(--line)); background: color-mix(in srgb, var(--wine-soft) 32%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wine) 7%, transparent); }
+.bottle-info-card__heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .bottle-info-card__heading > span { display: grid; gap: 2px; }
 .bottle-info-card__heading small { color: var(--wine); font-weight: 800; }
 .bottle-price-edit-button { min-height: 38px; padding-inline: 8px; font-size: .76rem; white-space: nowrap; }
@@ -645,11 +651,15 @@ select { appearance: none; padding-right: 36px; }
 .bottle-info-card dt, .wine-record-list dt { color: var(--muted); font-size: .68rem; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; }
 .bottle-info-card dd, .wine-record-list dd { margin: 0; font-size: .8rem; font-weight: 700; overflow-wrap: anywhere; }
 .bottle-price-form { display: grid; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
-.bottle-price-form > label { font-size: .76rem; }
+.bottle-price-form > label, .bottle-details-form label { font-size: .76rem; }
 .bottle-price-form__controls { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
-.bottle-price-form__controls .primary-button, .bottle-price-form__controls .text-button { min-height: 48px; }
+.bottle-price-form__controls .primary-button, .bottle-price-form__controls .text-button, .bottle-details-form__actions .primary-button, .bottle-details-form__actions .text-button { min-height: 48px; }
 .bottle-price-form__hint { color: var(--muted); font-size: .7rem; line-height: 1.4; }
 .bottle-price-form .purchase-fields__error { margin-top: 0; }
+.bottle-details-form, .bottle-details-form__grid { min-width: 0; max-width: 100%; }
+.bottle-details-form { gap: 10px; }
+.bottle-details-form__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
+.bottle-details-form__actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .detail-more-empty { margin: 0; color: var(--muted); font-size: .84rem; }
 .wine-record-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; }
 .wine-record-list > div { padding: 10px; border-radius: 11px; background: var(--surface); }
@@ -701,6 +711,34 @@ select { appearance: none; padding-right: 36px; }
 .detail-actions { position: sticky; bottom: 0; display: grid; grid-template-columns: auto auto auto 1fr; gap: 8px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: rgba(255,253,249,.96); backdrop-filter: blur(12px); }
 .edit-form { padding: 20px; }
 .edit-form .button-row { justify-content: flex-end; margin-top: 18px; }
+.wine-detail-modal { max-width: 100%; overflow-x: hidden; overscroll-behavior: contain; }
+.wine-edit-form { display: grid; min-width: 0; max-width: 100%; gap: 16px; padding-bottom: 0; }
+.wine-edit-form__intro { display: grid; gap: 5px; }
+.wine-edit-form__intro h3 { margin: 2px 0 0; font-family: Georgia, serif; font-size: 1.55rem; font-weight: 500; letter-spacing: -.02em; }
+.wine-edit-form__intro p { margin: 0; font-size: .84rem; line-height: 1.5; }
+.ai-edit-note { display: grid; min-width: 0; grid-template-columns: 22px minmax(0, 1fr); align-items: start; gap: 10px; padding: 13px 14px; border: 1px solid color-mix(in srgb, var(--wine) 24%, var(--line)); border-radius: 14px; background: var(--wine-soft); color: var(--ink); }
+.ai-edit-note > svg { width: 20px; height: 20px; color: var(--wine); }
+.ai-edit-note > span { display: grid; min-width: 0; gap: 3px; }
+.ai-edit-note b { font-size: .8rem; }
+.ai-edit-note small { color: var(--muted); font-size: .74rem; line-height: 1.45; }
+.wine-edit-section { min-width: 0; max-width: 100%; margin: 0; padding: 16px; border: 1px solid var(--line); border-radius: 17px; background: var(--paper); }
+.wine-edit-section > legend { padding: 0 7px; color: var(--ink); font-size: .84rem; font-weight: 820; }
+.wine-edit-section > .form-grid { min-width: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wine-edit-section label { position: relative; min-width: 0; }
+.wine-edit-section textarea { line-height: 1.45; }
+.field-label-hint { position: absolute; top: 1px; right: 0; color: var(--muted); font-size: .68rem; font-weight: 650; }
+.edit-pairing-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.edit-pairing-fieldset > legend { margin-bottom: 9px; padding: 0; color: var(--ink); font-size: .8rem; font-weight: 800; }
+.edit-choice-grid { display: grid; min-width: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.edit-choice-grid label { display: grid; min-height: 46px; grid-template-columns: 18px minmax(0, 1fr); align-items: center; gap: 9px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); cursor: pointer; }
+.edit-choice-grid label.selected { border-color: color-mix(in srgb, var(--wine) 48%, var(--line)); background: var(--wine-soft); color: var(--wine); }
+.edit-choice-grid input { width: 18px; min-height: 18px; margin: 0; padding: 0; accent-color: var(--wine); }
+.temperature-edit-group { display: grid; min-width: 0; gap: 10px; padding: 13px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.temperature-edit-group > b { font-size: .8rem; }
+.temperature-edit-group > div { display: grid; min-width: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.wine-edit-form__error { margin: 0; }
+.wine-edit-form .wine-edit-form__actions { position: sticky; z-index: 4; bottom: 0; display: flex; align-items: center; justify-content: flex-end; gap: 9px; margin: 4px -20px 0; padding: 12px 20px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 94%, transparent); box-shadow: 0 -10px 24px rgba(47,29,35,.06); backdrop-filter: blur(12px); }
+.wine-edit-form__actions .primary-button, .wine-edit-form__actions .secondary-button { min-height: 48px; }
 .detail-add-form { margin: 4px 20px 18px; padding: 17px; scroll-margin-top: 78px; border: 1px solid var(--line); border-radius: 18px; background: var(--paper); }
 .detail-add-form__heading h3 { margin: 5px 0 4px; font-family: Georgia, serif; font-size: 1.25rem; font-weight: 500; }
 .detail-add-form__heading p { margin: 0 0 12px; font-size: .82rem; }
@@ -992,6 +1030,7 @@ select { appearance: none; padding-right: 36px; }
 :root[data-theme="dark"] .modal-backdrop { background: rgba(4,3,4,.72); }
 :root[data-theme="dark"] .modal-header,
 :root[data-theme="dark"] .detail-actions { border-color: var(--line); background: rgba(29,23,27,.95); }
+:root[data-theme="dark"] .wine-edit-form__actions { border-color: var(--line); background: color-mix(in srgb, var(--surface) 95%, transparent); box-shadow: 0 -10px 28px rgba(0,0,0,.24); }
 :root[data-theme="dark"] .detail-hero { background: linear-gradient(145deg, #2b2025, #21191d); }
 :root[data-theme="dark"] .purchase-fields,
 :root[data-theme="dark"] .detail-add-form { background: var(--paper); }
@@ -1194,6 +1233,14 @@ select { appearance: none; padding-right: 36px; }
   .bottle-info-card dl, .wine-record-list { grid-template-columns: 1fr; }
   .bottle-price-form__controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bottle-price-form__controls .price-input { grid-column: 1 / -1; }
+  .bottle-details-form__grid, .wine-edit-section > .form-grid, .edit-choice-grid, .temperature-edit-group > div { grid-template-columns: 1fr; }
+  .bottle-details-form__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bottle-details-form__actions > button { width: 100%; }
+  .wine-detail-modal { width: 100%; max-width: 100%; }
+  .wine-edit-form { padding: 16px 14px 0; }
+  .wine-edit-section { padding: 14px; }
+  .wine-edit-form .wine-edit-form__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-inline: -14px; padding-inline: 14px; }
+  .wine-edit-form__actions > button { width: 100%; }
 }
 
 @media (prefers-color-scheme: dark) {

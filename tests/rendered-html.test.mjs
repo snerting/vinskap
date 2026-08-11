@@ -136,6 +136,35 @@ test("copies the wine name from the detail modal with accessible feedback", asyn
   assert.match(styles, /\.detail-name-copy\.is-error/);
 });
 
+test("lets members edit bottle dates and the complete wine profile while preserving AI provenance", async () => {
+  const source = await readFile(new URL("../app/VinskapetApp.tsx", import.meta.url), "utf8");
+  const route = await readFile(new URL("../app/api/actions/route.ts", import.meta.url), "utf8");
+  const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+  const bottleStart = source.indexOf("function BottleInfoCard(");
+  const bottleEnd = source.indexOf("function UnpricedBottleRow(", bottleStart);
+  const bottleSource = source.slice(bottleStart, bottleEnd);
+  const editStart = source.indexOf("function WineEditForm(");
+  const editEnd = source.indexOf("function WineDetail(", editStart);
+  const editSource = source.slice(editStart, editEnd);
+
+  assert.match(bottleSource, /action: "updateBottleDetails"/);
+  assert.match(bottleSource, />Kjøpsdato</);
+  assert.match(bottleSource, />Lagt til</);
+  assert.match(bottleSource, /> Rediger flaske</);
+  assert.match(route, /action === "updateBottleDetails"/);
+
+  assert.match(editSource, />Grunnopplysninger</);
+  assert.match(editSource, />Strekkode /);
+  assert.match(editSource, />Anbefalt drikkeperiode</);
+  assert.match(editSource, />Smak og servering</);
+  assert.match(editSource, />Oppbevaring og temperatur</);
+  assert.match(source, /AI-generert · manuelt oppdatert/);
+  assert.match(source, /productAiManualFields/);
+  assert.match(source, /vintageAiManualFields/);
+  assert.match(styles, /\.wine-edit-form \.wine-edit-form__actions\s*\{[^}]*position:\s*sticky/);
+  assert.match(styles, /\.profile-ai-badge--updated/);
+});
+
 test("traps keyboard focus inside modal overlays", async () => {
   const source = await readFile(new URL("../app/VinskapetApp.tsx", import.meta.url), "utf8");
   const modalStart = source.indexOf("function Modal(");

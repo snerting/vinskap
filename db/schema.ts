@@ -80,6 +80,7 @@ export const wineProducts = sqliteTable(
     imageUrl: text("image_url"),
     dataSource: text("data_source").notNull().default("manual"),
     sourceUrl: text("source_url"),
+    aiManualFieldsJson: text("ai_manual_fields_json").notNull().default("[]"),
     ...timestamps,
   },
   (table) => [uniqueIndex("idx_wine_products_cellar_barcode").on(table.cellarId, table.barcode)],
@@ -109,6 +110,7 @@ export const wineVintages = sqliteTable(
     servingTemperatureMinC: real("serving_temperature_min_c"),
     servingTemperatureMaxC: real("serving_temperature_max_c"),
     profileSource: text("profile_source").notNull().default("manual"),
+    aiManualFieldsJson: text("ai_manual_fields_json").notNull().default("[]"),
     ...timestamps,
   },
   (table) => [

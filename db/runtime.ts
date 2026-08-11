@@ -52,6 +52,7 @@ const SCHEMA_STATEMENTS = [
     image_url TEXT,
     data_source TEXT NOT NULL DEFAULT 'manual',
     source_url TEXT,
+    ai_manual_fields_json TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
@@ -77,6 +78,7 @@ const SCHEMA_STATEMENTS = [
     serving_temperature_min_c REAL,
     serving_temperature_max_c REAL,
     profile_source TEXT NOT NULL DEFAULT 'manual',
+    ai_manual_fields_json TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
@@ -251,6 +253,11 @@ const VINTAGE_PROFILE_COLUMNS = [
   ["serving_temperature_min_c", "ALTER TABLE wine_vintages ADD COLUMN serving_temperature_min_c REAL"],
   ["serving_temperature_max_c", "ALTER TABLE wine_vintages ADD COLUMN serving_temperature_max_c REAL"],
   ["profile_source", "ALTER TABLE wine_vintages ADD COLUMN profile_source TEXT NOT NULL DEFAULT 'manual'"],
+  ["ai_manual_fields_json", "ALTER TABLE wine_vintages ADD COLUMN ai_manual_fields_json TEXT NOT NULL DEFAULT '[]'"],
+] as const;
+
+const WINE_PRODUCT_COLUMNS = [
+  ["ai_manual_fields_json", "ALTER TABLE wine_products ADD COLUMN ai_manual_fields_json TEXT NOT NULL DEFAULT '[]'"],
 ] as const;
 
 const PRODUCT_LOOKUP_CACHE_COLUMNS = [
@@ -263,6 +270,15 @@ async function ensureVintageProfileColumns(database: D1Database): Promise<void> 
   const result = await database.prepare("PRAGMA table_info(wine_vintages)").all<{ name: string }>();
   const existing = new Set((result.results ?? []).map((column) => column.name));
   const missing = VINTAGE_PROFILE_COLUMNS.filter(([name]) => !existing.has(name));
+  if (missing.length) {
+    await database.batch(missing.map(([, statement]) => database.prepare(statement)));
+  }
+}
+
+async function ensureWineProductColumns(database: D1Database): Promise<void> {
+  const result = await database.prepare("PRAGMA table_info(wine_products)").all<{ name: string }>();
+  const existing = new Set((result.results ?? []).map((column) => column.name));
+  const missing = WINE_PRODUCT_COLUMNS.filter(([name]) => !existing.has(name));
   if (missing.length) {
     await database.batch(missing.map(([, statement]) => database.prepare(statement)));
   }
@@ -291,6 +307,7 @@ export async function ensureSchema(): Promise<D1Database> {
   const database = getD1();
   schemaPromise ??= (async () => {
     await database.batch(SCHEMA_STATEMENTS.map((statement) => database.prepare(statement)));
+    await ensureWineProductColumns(database);
     await ensureVintageProfileColumns(database);
     await ensureProductLookupCacheColumns(database);
     await database.prepare("PRAGMA optimize").run();

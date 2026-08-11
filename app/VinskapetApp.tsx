@@ -49,7 +49,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Image from "next/image";
 import { prepareLabelImage } from "@/lib/image-quality";
-import { formatPurchasePriceInput, isPartialPurchasePrice, isValidPurchasePrice } from "@/lib/purchase";
+import { formatPurchasePriceInput, isPartialPurchasePrice, isValidPurchaseDate, isValidPurchasePrice } from "@/lib/purchase";
 import { compareDrinkPriority, getDrinkStatus, type DrinkStatus } from "@/lib/wine-logic";
 import {
   buildAccountingTimeline,
@@ -146,6 +146,8 @@ type Wine = {
   servingTemperatureMinC: number | null;
   servingTemperatureMaxC: number | null;
   profileSource: string;
+  productAiManualFields: string[];
+  vintageAiManualFields: string[];
   availableCount: number;
   consumedCount: number;
   totalCount: number;
@@ -1329,58 +1331,96 @@ function AccountingChart({ points, activities, onSelectActivity }: {
   );
 }
 
+function dateInputValue(value: string): string {
+  const candidate = value.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? "";
+  return isValidPurchaseDate(candidate) ? candidate : "";
+}
+
 function BottleInfoCard({ bottle, index, action, refresh }: { bottle: AvailableBottle; index: number; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void> }) {
-  const initialPrice = formatPurchasePriceInput(bottle.priceNokOre);
+  const initialDetails = useMemo(() => ({
+    purchaseDate: dateInputValue(bottle.purchaseDate),
+    addedDate: dateInputValue(bottle.addedAt),
+    purchasePrice: formatPurchasePriceInput(bottle.priceNokOre),
+  }), [bottle.addedAt, bottle.priceNokOre, bottle.purchaseDate]);
   const [editing, setEditing] = useState(false);
-  const [price, setPrice] = useState(initialPrice);
+  const [details, setDetails] = useState(initialDetails);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const inputId = `bottle-price-${bottle.bottleId}`;
+  const editButtonRef = useRef<HTMLButtonElement | null>(null);
+  const firstInputRef = useRef<HTMLInputElement | null>(null);
+  const inputId = `bottle-details-${bottle.bottleId}`;
   const hintId = `${inputId}-hint`;
   const errorId = `${inputId}-error`;
+  const changed = details.purchaseDate !== initialDetails.purchaseDate
+    || details.addedDate !== initialDetails.addedDate
+    || details.purchasePrice !== initialDetails.purchasePrice;
+
+  const finishEditing = () => {
+    setEditing(false);
+    window.requestAnimationFrame(() => editButtonRef.current?.focus({ preventScroll: true }));
+  };
+
+  const startEditing = () => {
+    setDetails(initialDetails);
+    setError(null);
+    setEditing(true);
+    window.requestAnimationFrame(() => firstInputRef.current?.focus({ preventScroll: true }));
+  };
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (!isValidPurchasePrice(price)) {
+    if (!isValidPurchaseDate(details.purchaseDate) || !isValidPurchaseDate(details.addedDate)) {
+      setError("Velg en gyldig kjøpsdato og dato for når flasken ble lagt til.");
+      return;
+    }
+    if (!isValidPurchasePrice(details.purchasePrice)) {
       setError("Skriv en positiv pris med maks fem sifre og to desimaler, eller la feltet stå tomt.");
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      const result = await action<{ priceNokOre: number }>({ action: "updateBottlePrice", bottleId: bottle.bottleId, purchasePrice: price });
-      setPrice(formatPurchasePriceInput(result.priceNokOre));
+      await action({
+        action: "updateBottleDetails",
+        bottleId: bottle.bottleId,
+        purchaseDate: details.purchaseDate,
+        addedDate: details.addedDate,
+        purchasePrice: details.purchasePrice,
+      });
       await refresh(true);
-      setEditing(false);
+      finishEditing();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Prisen kunne ikke lagres.");
+      setError(caught instanceof Error ? caught.message : "Flaskeopplysningene kunne ikke lagres.");
     } finally {
       setBusy(false);
     }
   };
 
   const cancel = () => {
-    setPrice(initialPrice);
+    setDetails(initialDetails);
     setError(null);
-    setEditing(false);
+    finishEditing();
   };
 
   return (
-    <article className="bottle-info-card">
+    <article className={`bottle-info-card ${editing ? "is-editing" : ""}`}>
       <div className="bottle-info-card__heading">
         <span><b>Flaske {index + 1}</b><small>{displayPrice(bottle.priceNokOre)}</small></span>
-        {!editing && <button className="text-button bottle-price-edit-button" type="button" onClick={() => setEditing(true)} aria-label={`Rediger pris for flaske ${index + 1}`}><Pencil aria-hidden="true" /> Rediger pris</button>}
+        {!editing && <button ref={editButtonRef} className="text-button bottle-price-edit-button" type="button" onClick={startEditing} aria-label={`Rediger opplysninger for flaske ${index + 1}`}><Pencil aria-hidden="true" /> Rediger flaske</button>}
       </div>
       <dl><div><dt>Kjøpt</dt><dd>{displayDate(bottle.purchaseDate)}</dd></div><div><dt>Lagt til</dt><dd>{displayDate(bottle.addedAt)} av {bottle.addedBy}</dd></div></dl>
-      {editing && <form className="bottle-price-form" onSubmit={save}>
-        <label htmlFor={inputId}>Pris per flaske (NOK)</label>
-        <div className="bottle-price-form__controls">
-          <span className="price-input"><input id={inputId} inputMode="decimal" value={price} onChange={(event) => { const next = event.target.value; if (isPartialPurchasePrice(next)) { setPrice(next); setError(null); } }} placeholder="0,00" aria-invalid={Boolean(error)} aria-describedby={`${hintId}${error ? ` ${errorId}` : ""}`} /><span>kr</span></span>
-          <button className="text-button" type="button" onClick={cancel} disabled={busy}>Avbryt</button>
-          <button className="primary-button" disabled={busy || price === initialPrice}>{busy ? <LoaderCircle className="spin" /> : <Check />} Lagre</button>
+      {editing && <form className="bottle-price-form bottle-details-form" onSubmit={save} aria-busy={busy}>
+        <div className="bottle-details-form__grid">
+          <label htmlFor={`${inputId}-purchase-date`}>Kjøpsdato<input ref={firstInputRef} id={`${inputId}-purchase-date`} type="date" value={details.purchaseDate} onChange={(event) => { setDetails((current) => ({ ...current, purchaseDate: event.target.value })); setError(null); }} required aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined} /></label>
+          <label htmlFor={`${inputId}-added-date`}>Lagt til<input id={`${inputId}-added-date`} type="date" value={details.addedDate} onChange={(event) => { setDetails((current) => ({ ...current, addedDate: event.target.value })); setError(null); }} required aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined} /></label>
+          <label className="full-field" htmlFor={`${inputId}-price`}>Pris per flaske (NOK)<span className="price-input"><input id={`${inputId}-price`} inputMode="decimal" value={details.purchasePrice} onChange={(event) => { const next = event.target.value; if (isPartialPurchasePrice(next)) { setDetails((current) => ({ ...current, purchasePrice: next })); setError(null); } }} placeholder="0,00" aria-invalid={Boolean(error)} aria-describedby={`${hintId}${error ? ` ${errorId}` : ""}`} /><span>kr</span></span></label>
         </div>
-        <small className="bottle-price-form__hint" id={hintId}>La feltet stå tomt for å fjerne registrert pris.</small>
+        <small className="bottle-price-form__hint" id={hintId}>Pris kan stå tom. Registrert av {bottle.addedBy}.</small>
         {error && <p className="purchase-fields__error" id={errorId} role="alert">{error}</p>}
+        <div className="bottle-details-form__actions">
+          <button className="text-button" type="button" onClick={cancel} disabled={busy}>Avbryt</button>
+          <button className="primary-button" disabled={busy || !changed}>{busy ? <LoaderCircle className="spin" aria-hidden="true" /> : <Check aria-hidden="true" />} Lagre</button>
+        </div>
       </form>}
     </article>
   );
@@ -1834,8 +1874,211 @@ function TagManagerScreen({ tags, cellarName, action, refresh, onBack, onShowTag
   );
 }
 
+const PRODUCT_AI_SOURCES = new Set(["openai_label", "openai_cache"]);
+const CORE_PRODUCT_AI_FIELDS = ["name", "producer", "wineType", "country", "region", "grapes", "barcode"];
+const CORE_VINTAGE_AI_FIELDS = ["vintage"];
+const DRINK_AI_FIELDS = ["drinkStart", "drinkEnd", "drinkExplanation"];
+const PROFILE_AI_FIELDS = [
+  "foodPairings", "servingStyle", "servingAdvice", "aromas", "flavors", "tastingNote",
+  "storageAdvice", "storageTemperatureMinC", "storageTemperatureMaxC",
+  "servingTemperatureMinC", "servingTemperatureMaxC",
+];
+
+function hasAiManualUpdate(fields: string[] | undefined, relevantFields: string[]): boolean {
+  if (!fields?.length) return false;
+  const relevant = new Set(relevantFields);
+  return fields.some((field) => relevant.has(field));
+}
+
+function AiOriginBadge({ manuallyUpdated, className = "" }: { manuallyUpdated: boolean; className?: string }) {
+  const explanation = manuallyUpdated
+    ? "Opprinnelig generert med AI og senere oppdatert av et medlem."
+    : "Opplysningene er generert med AI.";
+  return <span className={`profile-ai-badge ${manuallyUpdated ? "profile-ai-badge--updated" : ""} ${className}`.trim()} title={explanation} aria-label={explanation}><Sparkles aria-hidden="true" />{manuallyUpdated ? "AI-generert · manuelt oppdatert" : "AI-generert"}</span>;
+}
+
+type WineEditFormState = {
+  name: string;
+  producer: string;
+  vintage: string;
+  barcode: string;
+  wineType: string;
+  country: string;
+  region: string;
+  grapes: string;
+  drinkStart: string;
+  drinkEnd: string;
+  drinkExplanation: string;
+  foodPairings: FoodPairing[];
+  servingStyle: ServingStyle;
+  servingAdvice: string;
+  aromas: string;
+  flavors: string;
+  tastingNote: string;
+  storageAdvice: string;
+  storageTemperatureMinC: string;
+  storageTemperatureMaxC: string;
+  servingTemperatureMinC: string;
+  servingTemperatureMaxC: string;
+};
+
+function editableNumber(value: number | null): string {
+  return value == null ? "" : String(value);
+}
+
+function wineEditFormState(wine: Wine): WineEditFormState {
+  return {
+    name: wine.name,
+    producer: wine.producer ?? "",
+    vintage: wine.vintage,
+    barcode: /^\d{8}$|^\d{12,14}$/.test(wine.barcode) ? wine.barcode : "",
+    wineType: wine.wineType,
+    country: wine.country ?? "",
+    region: wine.region ?? "",
+    grapes: wine.grapes.join(", "),
+    drinkStart: wine.drinkStart ?? "",
+    drinkEnd: wine.drinkEnd ?? "",
+    drinkExplanation: wine.drinkExplanation ?? "",
+    foodPairings: wine.foodPairings,
+    servingStyle: wine.servingStyle,
+    servingAdvice: wine.servingAdvice ?? "",
+    aromas: wine.aromas.join(", "),
+    flavors: wine.flavors.join(", "),
+    tastingNote: wine.tastingNote ?? "",
+    storageAdvice: wine.storageAdvice ?? "",
+    storageTemperatureMinC: editableNumber(wine.storageTemperatureMinC),
+    storageTemperatureMaxC: editableNumber(wine.storageTemperatureMaxC),
+    servingTemperatureMinC: editableNumber(wine.servingTemperatureMinC),
+    servingTemperatureMaxC: editableNumber(wine.servingTemperatureMaxC),
+  };
+}
+
+function temperatureEditError(minimum: string, maximum: string, label: string): string | null {
+  if (!minimum && !maximum) return null;
+  if (!minimum || !maximum) return `Fyll ut både laveste og høyeste ${label.toLowerCase()}.`;
+  const minC = Number(minimum);
+  const maxC = Number(maximum);
+  if (!Number.isFinite(minC) || !Number.isFinite(maxC) || minC < -5 || maxC > 35 || minC > maxC) {
+    return `${label} må være mellom −5 og 35 °C, med laveste temperatur først.`;
+  }
+  return null;
+}
+
+function wineEditError(form: WineEditFormState): string | null {
+  if (!form.name.trim()) return "Vinen må ha et navn.";
+  if (!form.vintage.trim()) return "Oppgi årgang, NV eller Ukjent.";
+  if ((form.drinkStart && !form.drinkEnd) || (!form.drinkStart && form.drinkEnd) || (form.drinkStart && form.drinkEnd && form.drinkStart > form.drinkEnd)) {
+    return "Drikkeperioden må ha gyldig start og slutt.";
+  }
+  return temperatureEditError(form.storageTemperatureMinC, form.storageTemperatureMaxC, "Oppbevaringstemperatur")
+    ?? temperatureEditError(form.servingTemperatureMinC, form.servingTemperatureMaxC, "Serveringstemperatur");
+}
+
+function WineEditForm({ wine, busy, error, onClearError, onCancel, onSave }: { wine: Wine; busy: boolean; error: string | null; onClearError: () => void; onCancel: () => void; onSave: (form: WineEditFormState) => void }) {
+  const initialForm = useMemo(() => wineEditFormState(wine), [wine]);
+  const [form, setForm] = useState(initialForm);
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const unchanged = JSON.stringify(form) === JSON.stringify(initialForm);
+  const includesAiContent = PRODUCT_AI_SOURCES.has(wine.dataSource) || wine.profileSource === "openai";
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => nameInputRef.current?.focus({ preventScroll: false }));
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  const update = <Key extends keyof WineEditFormState,>(key: Key, value: WineEditFormState[Key]) => {
+    setForm((current) => ({ ...current, [key]: value }));
+    setValidationError(null);
+    onClearError();
+  };
+
+  const togglePairing = (pairing: FoodPairing) => {
+    const selected = form.foodPairings.includes(pairing);
+    update("foodPairings", selected
+      ? form.foodPairings.filter((item) => item !== pairing)
+      : FOOD_PAIRING_OPTIONS.map((option) => option.value).filter((item) => item === pairing || form.foodPairings.includes(item)));
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const nextError = wineEditError(form);
+    if (nextError) {
+      setValidationError(nextError);
+      return;
+    }
+    onSave(form);
+  };
+
+  return <form className="edit-form wine-edit-form" onSubmit={submit} aria-busy={busy}>
+    <header className="wine-edit-form__intro">
+      <span className="eyebrow">Alle vinopplysninger</span>
+      <h3>Rediger vinen</h3>
+      <p>Endringene gjelder denne vinen og årgangen. Bilde og merkelapper kan fortsatt endres fra detaljvisningen.</p>
+    </header>
+    {includesAiContent && <div className="ai-edit-note"><Sparkles aria-hidden="true" /><span><b>AI-opprinnelsen blir bevart</b><small>Felt som kom fra AI og endres her, merkes «AI-generert · manuelt oppdatert» etter lagring.</small></span></div>}
+
+    <fieldset className="wine-edit-section">
+      <legend>Grunnopplysninger</legend>
+      <div className="form-grid">
+        <label>Navn<input ref={nameInputRef} value={form.name} onChange={(event) => update("name", event.target.value)} maxLength={160} required /></label>
+        <label>Produsent<input value={form.producer} onChange={(event) => update("producer", event.target.value)} maxLength={120} /></label>
+        <label>Årgang<input value={form.vintage} onChange={(event) => update("vintage", event.target.value)} placeholder="2022, NV eller Ukjent" maxLength={20} required /></label>
+        <label>Vintype<select value={form.wineType} onChange={(event) => update("wineType", event.target.value)}>{Object.entries(wineTypeCopy).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+        <label>Land<input value={form.country} onChange={(event) => update("country", event.target.value)} maxLength={80} /></label>
+        <label>Region<input value={form.region} onChange={(event) => update("region", event.target.value)} maxLength={100} /></label>
+        <label className="full-field">Druer<input value={form.grapes} onChange={(event) => update("grapes", event.target.value)} placeholder="For eksempel Syrah, Grenache" /></label>
+        <label className="full-field">Strekkode <small className="field-label-hint">valgfritt</small><input inputMode="numeric" value={form.barcode} onChange={(event) => update("barcode", event.target.value.replace(/\s/g, ""))} placeholder="Ingen strekkode registrert" maxLength={14} /></label>
+      </div>
+    </fieldset>
+
+    <fieldset className="wine-edit-section">
+      <legend>Anbefalt drikkeperiode</legend>
+      <div className="form-grid">
+        <label>Drikk fra<input type="month" value={form.drinkStart} onChange={(event) => update("drinkStart", event.target.value)} /></label>
+        <label>Drikk til<input type="month" value={form.drinkEnd} onChange={(event) => update("drinkEnd", event.target.value)} /></label>
+        <label className="full-field">Forklaring<textarea rows={3} value={form.drinkExplanation} onChange={(event) => update("drinkExplanation", event.target.value)} maxLength={1000} placeholder="Hvorfor denne perioden anbefales" /></label>
+      </div>
+    </fieldset>
+
+    <fieldset className="wine-edit-section">
+      <legend>Smak og servering</legend>
+      <div className="form-grid">
+        <fieldset className="edit-pairing-fieldset full-field">
+          <legend>Passer godt til</legend>
+          <div className="edit-choice-grid">{FOOD_PAIRING_OPTIONS.map((option) => <label className={form.foodPairings.includes(option.value) ? "selected" : ""} key={option.value}><input type="checkbox" checked={form.foodPairings.includes(option.value)} onChange={() => togglePairing(option.value)} /><span>{option.label}</span></label>)}</div>
+        </fieldset>
+        <label>Serveringsstil<select value={form.servingStyle} onChange={(event) => update("servingStyle", event.target.value as ServingStyle)}>{Object.entries(SERVING_STYLE_COPY).map(([value, copy]) => <option key={value} value={value}>{copy.label}</option>)}</select></label>
+        <label>Serveringsråd<textarea rows={3} value={form.servingAdvice} onChange={(event) => update("servingAdvice", event.target.value)} maxLength={500} /></label>
+        <label className="full-field">Aromaer<input value={form.aromas} onChange={(event) => update("aromas", event.target.value)} placeholder="Skill flere med komma" /></label>
+        <label className="full-field">Smaker<input value={form.flavors} onChange={(event) => update("flavors", event.target.value)} placeholder="Skill flere med komma" /></label>
+        <label className="full-field">Analyse av vinen<textarea rows={4} value={form.tastingNote} onChange={(event) => update("tastingNote", event.target.value)} maxLength={1200} /></label>
+      </div>
+    </fieldset>
+
+    <fieldset className="wine-edit-section">
+      <legend>Oppbevaring og temperatur</legend>
+      <div className="form-grid">
+        <label className="full-field">Oppbevaringsråd<textarea rows={3} value={form.storageAdvice} onChange={(event) => update("storageAdvice", event.target.value)} maxLength={500} /></label>
+        <div className="temperature-edit-group full-field">
+          <b>Oppbevaringstemperatur</b>
+          <div><label>Fra °C<input type="number" inputMode="decimal" step="0.5" min="-5" max="35" value={form.storageTemperatureMinC} onChange={(event) => update("storageTemperatureMinC", event.target.value)} /></label><label>Til °C<input type="number" inputMode="decimal" step="0.5" min="-5" max="35" value={form.storageTemperatureMaxC} onChange={(event) => update("storageTemperatureMaxC", event.target.value)} /></label></div>
+        </div>
+        <div className="temperature-edit-group full-field">
+          <b>Serveringstemperatur</b>
+          <div><label>Fra °C<input type="number" inputMode="decimal" step="0.5" min="-5" max="35" value={form.servingTemperatureMinC} onChange={(event) => update("servingTemperatureMinC", event.target.value)} /></label><label>Til °C<input type="number" inputMode="decimal" step="0.5" min="-5" max="35" value={form.servingTemperatureMaxC} onChange={(event) => update("servingTemperatureMaxC", event.target.value)} /></label></div>
+        </div>
+      </div>
+    </fieldset>
+
+    {(validationError || error) && <p className="form-error wine-edit-form__error" role="alert"><AlertTriangle aria-hidden="true" />{validationError || error}</p>}
+    <div className="button-row wine-edit-form__actions"><button type="button" className="secondary-button" onClick={onCancel} disabled={busy}>Avbryt</button><button className="primary-button" disabled={busy || unchanged}>{busy ? <LoaderCircle className="spin" aria-hidden="true" /> : <Check aria-hidden="true" />} Lagre endringer</button></div>
+  </form>;
+}
+
 function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClose, onDrink, onRate }: { wine: Wine; cellarId: string; tags: Tag[]; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void>; consumption?: Consumption | null; onClose: () => void; onDrink: (wine: Wine) => void; onRate: (item: Consumption) => void }) {
   const [editing, setEditing] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [nameCopyStatus, setNameCopyStatus] = useState<"idle" | "copied" | "error">("idle");
   const [imageBusy, setImageBusy] = useState(false);
@@ -1859,7 +2102,6 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
   const tagPickerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const tagSearchInputRef = useRef<HTMLInputElement | null>(null);
   const nameCopyResetRef = useRef<number | null>(null);
-  const [form, setForm] = useState({ name: wine.name, producer: wine.producer ?? "", wineType: wine.wineType, country: wine.country ?? "", region: wine.region ?? "", grapes: wine.grapes.join(", "), drinkStart: wine.drinkStart ?? "", drinkEnd: wine.drinkEnd ?? "" });
   useEffect(() => () => {
     if (nameCopyResetRef.current !== null) window.clearTimeout(nameCopyResetRef.current);
   }, []);
@@ -1887,10 +2129,18 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
       nameCopyResetRef.current = null;
     }, 1800);
   };
-  const save = async (event: FormEvent) => {
-    event.preventDefault(); setBusy(true);
-    try { await action({ action: "updateWine", vintageId: wine.vintageId, ...form, grapes: form.grapes }); await refresh(true); setEditing(false); }
-    finally { setBusy(false); }
+  const save = async (form: WineEditFormState) => {
+    setBusy(true);
+    setEditError(null);
+    try {
+      await action({ action: "updateWine", vintageId: wine.vintageId, ...form });
+      await refresh(true);
+      setEditing(false);
+    } catch (caught) {
+      setEditError(caught instanceof Error ? caught.message : "Vinopplysningene kunne ikke lagres.");
+    } finally {
+      setBusy(false);
+    }
   };
   const replaceImage = async (file: File | undefined) => {
     if (!file || !cellarId) return;
@@ -2031,8 +2281,15 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
   const storageTemperature = temperatureRange(wine.storageTemperatureMinC, wine.storageTemperatureMaxC);
   const servingTemperature = temperatureRange(wine.servingTemperatureMinC, wine.servingTemperatureMaxC);
   const hasCareProfile = Boolean(wine.storageAdvice || storageTemperature || servingTemperature);
-  const hasWineProfile = hasTasteProfile || hasCareProfile;
+  const hasWineProfileData = hasTasteProfile || hasCareProfile;
+  const productIsAiGenerated = PRODUCT_AI_SOURCES.has(wine.dataSource);
   const profileIsAiGenerated = wine.profileSource === "openai";
+  const coreWasManuallyUpdated = hasAiManualUpdate(wine.productAiManualFields, CORE_PRODUCT_AI_FIELDS)
+    || hasAiManualUpdate(wine.vintageAiManualFields, CORE_VINTAGE_AI_FIELDS);
+  const profileWasManuallyUpdated = hasAiManualUpdate(wine.vintageAiManualFields, PROFILE_AI_FIELDS);
+  const drinkWasManuallyUpdated = hasAiManualUpdate(wine.vintageAiManualFields, DRINK_AI_FIELDS);
+  const drinkIsAiGenerated = profileIsAiGenerated && (wine.drinkSource === "external" || drinkWasManuallyUpdated);
+  const hasWineProfile = hasWineProfileData || profileIsAiGenerated;
   const servingStyle = SERVING_STYLE_COPY[wine.servingStyle];
   const selectedTags = orderTagsForPicker(tags.filter((tag) => wine.tagIds.includes(tag.id)), wine.tagIds);
   const visibleSelectedTags = selectedTags.slice(0, 4);
@@ -2044,8 +2301,19 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
   const matchingPickerTags = orderedPickerTags.filter((tag) => !normalizedTagSearch || normalizeTagQuery(tag.name).includes(normalizedTagSearch));
   const exactTagMatch = normalizedTagSearch ? tags.find((tag) => tagNamesMatch(tag.name, tagQuery)) : undefined;
   return (
-    <Modal title={`${wine.name} ${wine.vintage}`} onClose={onClose} className="wine-detail-modal">
-      <div className="detail-hero"><WineArtwork wine={wine} size="large" /><div><StatusPill wine={wine} /><span className="eyebrow">{wineTypeCopy[wine.wineType]} · {wine.vintage}</span><div className="detail-name-row"><h3>{wine.name}</h3><button className={`icon-button detail-name-copy ${nameCopyStatus === "copied" ? "is-copied" : nameCopyStatus === "error" ? "is-error" : ""}`} type="button" onClick={() => void copyWineName()} aria-label={`Kopier navnet «${wine.name}»`} title={nameCopyStatus === "copied" ? "Kopiert" : nameCopyStatus === "error" ? "Kunne ikke kopiere – prøv igjen" : "Kopier navn"}>{nameCopyStatus === "copied" ? <Check aria-hidden="true" /> : nameCopyStatus === "error" ? <AlertTriangle aria-hidden="true" /> : <Copy aria-hidden="true" />}</button></div><span className="sr-only" role="status" aria-live="polite">{nameCopyStatus === "copied" ? "Navnet er kopiert." : nameCopyStatus === "error" ? "Navnet kunne ikke kopieres. Prøv igjen." : ""}</span><p>{wine.producer || "Produsent ikke oppgitt"}</p><div className="detail-count"><b>{wine.availableCount}</b><span>flasker på lager</span></div></div></div>
+    <Modal title={editing ? `Rediger ${wine.name}` : `${wine.name} ${wine.vintage}`} onClose={onClose} className="wine-detail-modal">
+      <div className="detail-hero">
+        <WineArtwork wine={wine} size="large" />
+        <div>
+          <StatusPill wine={wine} />
+          <span className="eyebrow">{wineTypeCopy[wine.wineType]} · {wine.vintage}</span>
+          <div className="detail-name-row"><h3>{wine.name}</h3><button className={`icon-button detail-name-copy ${nameCopyStatus === "copied" ? "is-copied" : nameCopyStatus === "error" ? "is-error" : ""}`} type="button" onClick={() => void copyWineName()} aria-label={`Kopier navnet «${wine.name}»`} title={nameCopyStatus === "copied" ? "Kopiert" : nameCopyStatus === "error" ? "Kunne ikke kopiere – prøv igjen" : "Kopier navn"}>{nameCopyStatus === "copied" ? <Check aria-hidden="true" /> : nameCopyStatus === "error" ? <AlertTriangle aria-hidden="true" /> : <Copy aria-hidden="true" />}</button></div>
+          <span className="sr-only" role="status" aria-live="polite">{nameCopyStatus === "copied" ? "Navnet er kopiert." : nameCopyStatus === "error" ? "Navnet kunne ikke kopieres. Prøv igjen." : ""}</span>
+          <p>{wine.producer || "Produsent ikke oppgitt"}</p>
+          {productIsAiGenerated && <AiOriginBadge manuallyUpdated={coreWasManuallyUpdated} className="detail-ai-badge" />}
+          <div className="detail-count"><b>{wine.availableCount}</b><span>flasker på lager</span></div>
+        </div>
+      </div>
       <section className="detail-image-manager" aria-label="Oversiktsbilde">
         <div><b>Frontetikett i oversikten</b></div>
         <div className="detail-image-manager__actions">
@@ -2057,11 +2325,12 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
         </div>
         {imageError && <p className="form-error" role="alert"><AlertTriangle />{imageError}</p>}
       </section>
-      {editing ? <form className="edit-form" onSubmit={save}><div className="form-grid"><label>Navn<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required /></label><label>Produsent<input value={form.producer} onChange={(event) => setForm({ ...form, producer: event.target.value })} /></label><label>Vintype<select value={form.wineType} onChange={(event) => setForm({ ...form, wineType: event.target.value })}>{Object.entries(wineTypeCopy).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Land<input value={form.country} onChange={(event) => setForm({ ...form, country: event.target.value })} /></label><label>Region<input value={form.region} onChange={(event) => setForm({ ...form, region: event.target.value })} /></label><label>Druer<input value={form.grapes} onChange={(event) => setForm({ ...form, grapes: event.target.value })} /></label><label>Drikk fra<input type="month" value={form.drinkStart} onChange={(event) => setForm({ ...form, drinkStart: event.target.value })} /></label><label>Drikk til<input type="month" value={form.drinkEnd} onChange={(event) => setForm({ ...form, drinkEnd: event.target.value })} /></label></div><div className="button-row"><button type="button" className="secondary-button" onClick={() => setEditing(false)}>Avbryt</button><button className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Check />} Lagre endringer</button></div></form> : <>
-        <div className="detail-facts"><div><CalendarRange /><span><small>Anbefalt periode</small><b>{drinkWindow(wine)}</b></span></div><div><MapPin /><span><small>Opprinnelse</small><b>{[wine.region, wine.country].filter(Boolean).join(", ") || "Ikke oppgitt"}</b></span></div><div><Grape /><span><small>Druer</small><b>{wine.grapes.join(", ") || "Ikke oppgitt"}</b></span></div></div>
+      {editing ? <WineEditForm wine={wine} busy={busy} error={editError} onClearError={() => setEditError(null)} onCancel={() => { setEditError(null); setEditing(false); }} onSave={(nextForm) => void save(nextForm)} /> : <>
+        <div className="detail-facts"><div><CalendarRange aria-hidden="true" /><span><small>Anbefalt periode</small><b>{drinkWindow(wine)}</b>{drinkIsAiGenerated && <AiOriginBadge manuallyUpdated={drinkWasManuallyUpdated} />}</span></div><div><MapPin aria-hidden="true" /><span><small>Opprinnelse</small><b>{[wine.region, wine.country].filter(Boolean).join(", ") || "Ikke oppgitt"}</b></span></div><div><Grape aria-hidden="true" /><span><small>Druer</small><b>{wine.grapes.join(", ") || "Ikke oppgitt"}</b></span></div></div>
         {consumption && <ConsumptionReview item={consumption} onRate={() => onRate(consumption)} />}
         {hasWineProfile && <section className="detail-section wine-profile-section" aria-labelledby="wine-profile-heading">
-          <div className="section-heading"><div><span className="eyebrow">Smaksprofil og servering</span><h3 id="wine-profile-heading">Hva vinen passer til</h3></div>{profileIsAiGenerated && <span className="profile-ai-badge" title="Opplysningene i denne seksjonen er generert med AI"><Sparkles aria-hidden="true" /> AI-generert</span>}</div>
+          <div className="section-heading"><div><span className="eyebrow">Smaksprofil og servering</span><h3 id="wine-profile-heading">Hva vinen passer til</h3></div>{profileIsAiGenerated && <AiOriginBadge manuallyUpdated={profileWasManuallyUpdated} />}</div>
+          {!hasWineProfileData && <p className="wine-profile-empty">Profilopplysningene er fjernet manuelt. De kan legges inn igjen via Rediger.</p>}
           {hasCareProfile && <div className="wine-care-grid">
             {(wine.storageAdvice || storageTemperature) && <div><span><Moon aria-hidden="true" /><b>Oppbevaring</b></span><p>{[wine.storageAdvice, storageTemperature].filter(Boolean).join(" · ")}</p></div>}
             {servingTemperature && <div><span><Thermometer aria-hidden="true" /><b>Drikketemperatur</b></span><p>{servingTemperature}</p></div>}
@@ -2075,9 +2344,9 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
           {wine.tastingNote && <div className="tasting-note"><b>Analyse av vinen</b><p>{wine.tastingNote}</p></div>}
         </section>}
         <div className="detail-more">
-          <button className="detail-more-toggle" type="button" aria-expanded={showMoreInfo} aria-controls="wine-more-info" onClick={() => setShowMoreInfo((current) => !current)}><span><Info aria-hidden="true" /><span><b>Mer info</b><small>Kjøp, pris og registrerte opplysninger</small></span></span><ChevronDown className={showMoreInfo ? "open" : ""} aria-hidden="true" /></button>
+          <button className="detail-more-toggle" type="button" aria-expanded={showMoreInfo} aria-controls="wine-more-info" onClick={() => setShowMoreInfo((current) => !current)}><span><Info aria-hidden="true" /><span><b>Mer info</b><small>Kjøp, datoer og registrerte opplysninger</small></span></span><ChevronDown className={showMoreInfo ? "open" : ""} aria-hidden="true" /></button>
           {showMoreInfo && <section className="detail-more-panel" id="wine-more-info" aria-label="Mer informasjon om vinen">
-            <div className="detail-more-heading"><span className="eyebrow">Flaskene på lager</span><h3>Kjøp og pris</h3></div>
+            <div className="detail-more-heading"><span className="eyebrow">Flaskene på lager</span><h3>Kjøp og registrering</h3></div>
             {wine.availableBottles?.length ? <div className="bottle-info-list">{wine.availableBottles.map((bottle, index) => <BottleInfoCard bottle={bottle} index={index} action={action} refresh={refresh} key={bottle.bottleId} />)}</div> : <p className="detail-more-empty">Ingen kjøpsopplysninger er registrert for flaskene på lager.</p>}
             <div className="detail-more-heading detail-more-heading--record"><span className="eyebrow">Om vinen</span><h3>Registrerte opplysninger</h3></div>
             <dl className="wine-record-list">
@@ -2142,7 +2411,7 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
           {removeError && <p className="form-error" role="alert"><AlertTriangle />{removeError}</p>}
           <div className="button-row"><button className="text-button" type="button" onClick={() => setShowRemoveForm(false)} disabled={busy}>Avbryt</button><button className="danger-button" disabled={busy || !wine.availableCount}>{busy ? <LoaderCircle className="spin" /> : <Trash2 />} Fjern flaske</button></div>
         </form>}
-        <div className="detail-actions"><button className="secondary-button" type="button" onClick={() => { setShowAddForm(false); setShowRemoveForm(false); setEditing(true); }}><Pencil /> Rediger</button><button className="secondary-button" type="button" aria-expanded={showAddForm} aria-controls="detail-add-panel" onClick={() => showAddForm ? setShowAddForm(false) : openAddForm()} disabled={busy}>{showAddForm ? <X /> : <Plus />} {showAddForm ? "Lukk" : "Legg til"}</button><button className="secondary-button detail-remove-button" type="button" aria-expanded={showRemoveForm} aria-controls="detail-remove-panel" onClick={() => showRemoveForm ? setShowRemoveForm(false) : openRemoveForm()} disabled={busy || !wine.availableCount}>{showRemoveForm ? <X /> : <Trash2 />} {showRemoveForm ? "Lukk" : "Fjern"}</button><button className="primary-button" type="button" onClick={() => void onDrink(wine)} disabled={!wine.availableCount}><WineIcon /> Drikk én</button></div>
+        <div className="detail-actions"><button className="secondary-button" type="button" onClick={() => { setShowAddForm(false); setShowRemoveForm(false); setEditError(null); setEditing(true); }}><Pencil aria-hidden="true" /> Rediger</button><button className="secondary-button" type="button" aria-expanded={showAddForm} aria-controls="detail-add-panel" onClick={() => showAddForm ? setShowAddForm(false) : openAddForm()} disabled={busy}>{showAddForm ? <X aria-hidden="true" /> : <Plus aria-hidden="true" />} {showAddForm ? "Lukk" : "Legg til"}</button><button className="secondary-button detail-remove-button" type="button" aria-expanded={showRemoveForm} aria-controls="detail-remove-panel" onClick={() => showRemoveForm ? setShowRemoveForm(false) : openRemoveForm()} disabled={busy || !wine.availableCount}>{showRemoveForm ? <X aria-hidden="true" /> : <Trash2 aria-hidden="true" />} {showRemoveForm ? "Lukk" : "Fjern"}</button><button className="primary-button" type="button" onClick={() => void onDrink(wine)} disabled={!wine.availableCount}><WineIcon aria-hidden="true" /> Drikk én</button></div>
       </>}
     </Modal>
   );

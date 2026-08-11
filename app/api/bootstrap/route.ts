@@ -1,5 +1,10 @@
 import { seedDemoCellar } from "@/db/runtime";
 import { ACCOUNTING_ACTIVITY_SQL, normalizeAccountingActivityQueryRows } from "@/lib/accounting-activity-query";
+import {
+  PRODUCT_AI_MANUAL_FIELD_NAMES,
+  VINTAGE_AI_MANUAL_FIELD_NAMES,
+  parseAiManualFields,
+} from "@/lib/ai-manual-overrides";
 import { buildAccountingActivities } from "@/lib/wine-accounting";
 import { safeJsonList } from "@/lib/wine-logic";
 import { normalizeFoodPairings, normalizeServingStyle } from "@/lib/wine-profile";
@@ -104,6 +109,7 @@ export async function GET(request: Request) {
           v.id AS vintageId, p.id AS productId, p.barcode, p.name, p.producer,
           p.wine_type AS wineType, p.country, p.region, p.grapes_json AS grapesJson,
           p.image_url AS imageUrl, p.data_source AS dataSource, p.source_url AS sourceUrl,
+          p.ai_manual_fields_json AS productAiManualFieldsJson,
           v.vintage_label AS vintage, v.drink_start AS drinkStart, v.drink_end AS drinkEnd,
           v.drink_source AS drinkSource, v.drink_confidence AS drinkConfidence,
           v.drink_explanation AS drinkExplanation, v.drink_window_manual AS drinkWindowManual,
@@ -116,6 +122,7 @@ export async function GET(request: Request) {
           v.serving_temperature_min_c AS servingTemperatureMinC,
           v.serving_temperature_max_c AS servingTemperatureMaxC,
           v.profile_source AS profileSource,
+          v.ai_manual_fields_json AS vintageAiManualFieldsJson,
           SUM(CASE WHEN b.status = 'available' THEN 1 ELSE 0 END) AS availableCount,
           SUM(CASE WHEN b.status = 'consumed' THEN 1 ELSE 0 END) AS consumedCount,
           COUNT(b.id) AS totalCount, MAX(b.added_at) AS latestAdded,
@@ -208,12 +215,22 @@ export async function GET(request: Request) {
       servingStyle: normalizeServingStyle(wine.servingStyle),
       aromas: safeJsonList(wine.aromasJson),
       flavors: safeJsonList(wine.flavorsJson),
+      productAiManualFields: parseAiManualFields(
+        typeof wine.productAiManualFieldsJson === "string" ? wine.productAiManualFieldsJson : null,
+        PRODUCT_AI_MANUAL_FIELD_NAMES,
+      ),
+      vintageAiManualFields: parseAiManualFields(
+        typeof wine.vintageAiManualFieldsJson === "string" ? wine.vintageAiManualFieldsJson : null,
+        VINTAGE_AI_MANUAL_FIELD_NAMES,
+      ),
       tagIds: typeof wine.tagIds === "string" && wine.tagIds ? wine.tagIds.split(",") : [],
       availableBottles: availableBottlesByVintage.get(String(wine.vintageId)) ?? [],
       grapesJson: undefined,
       foodPairingsJson: undefined,
       aromasJson: undefined,
       flavorsJson: undefined,
+      productAiManualFieldsJson: undefined,
+      vintageAiManualFieldsJson: undefined,
     }));
     const consumed = list(consumedResult as D1Result<Record<string, unknown>>).map((item) => ({
       ...item,

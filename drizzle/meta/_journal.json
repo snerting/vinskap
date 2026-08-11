@@ -71,6 +71,13 @@
       "when": 1786381437140,
       "tag": "0009_fearless_mordo",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1786476368829,
+      "tag": "0010_magenta_black_cat",
+      "breakpoints": true
     }
   ]
 }

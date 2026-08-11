@@ -6,6 +6,7 @@ import {
   isValidPurchaseDate,
   isValidPurchasePrice,
   parsePurchasePriceOre,
+  stableMiddayTimestamp,
   todayInTimeZone,
   todayInputDate,
 } from "../lib/purchase";
@@ -52,4 +53,6 @@ test("purchase dates are real ISO calendar dates", () => {
   assert.equal(isValidPurchaseDate("07.08.2026"), false);
   assert.equal(todayInputDate(new Date(2026, 7, 7, 23, 30)), "2026-08-07");
   assert.equal(todayInTimeZone("Europe/Oslo", new Date("2026-08-07T22:30:00.000Z")), "2026-08-08");
+  assert.equal(stableMiddayTimestamp("2026-08-07"), "2026-08-07T12:00:00.000Z");
+  assert.equal(stableMiddayTimestamp("2026-02-30"), null);
 });

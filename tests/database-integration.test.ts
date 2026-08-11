@@ -105,6 +105,28 @@ test("wine vintages persist searchable food pairings, sensory profiles and tempe
   db.close();
 });
 
+test("wine products and vintages persist field-level AI manual overrides", async () => {
+  const db = await database();
+  db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A')");
+  db.run("INSERT INTO cellars (id,name,created_by) VALUES ('c1','A sitt','u1')");
+  db.run(`INSERT INTO wine_products
+    (id,cellar_id,barcode,name,data_source,ai_manual_fields_json)
+    VALUES ('p1','c1','7090057530011','Vin A','openai_label','["name","grapes"]')`);
+  db.run(`INSERT INTO wine_vintages
+    (id,product_id,vintage_label,profile_source,ai_manual_fields_json)
+    VALUES ('v1','p1','2022','openai','["vintage","tastingNote"]')`);
+
+  assert.deepEqual(db.exec(`SELECT p.data_source,p.ai_manual_fields_json,
+    v.profile_source,v.ai_manual_fields_json
+    FROM wine_products p JOIN wine_vintages v ON v.product_id=p.id WHERE v.id='v1'`)[0].values[0], [
+    "openai_label",
+    '["name","grapes"]',
+    "openai",
+    '["vintage","tastingNote"]',
+  ]);
+  db.close();
+});
+
 test("screw-cap migration converts positive values to labels and removes the column", async () => {
   const db = await database("0008_sturdy_misty_knight.sql");
   db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A'),('u2','b@example.no','B')");
@@ -296,13 +318,14 @@ test("available bottle details stay scoped to the selected cellar", async () => 
     ["b-old", "v1", "2026-07-01", 29990, "2026-08-01 10:00:00", "Ada"],
   ]);
 
-  db.run(`UPDATE bottles SET price_nok_ore = 42550
+  db.run(`UPDATE bottles SET price_nok_ore = 42550, purchase_date = '2026-06-15',
+    added_at = '2026-06-16T12:00:00.000Z'
     WHERE id = 'b-new' AND cellar_id = 'c1' AND status IN ('available', 'consumed')`);
-  assert.deepEqual(db.exec(`SELECT id, price_nok_ore FROM bottles
+  assert.deepEqual(db.exec(`SELECT id, price_nok_ore, purchase_date, added_at FROM bottles
     WHERE id IN ('b-new', 'b-old', 'b-other-cellar') ORDER BY id`)[0].values, [
-    ["b-new", 42550],
-    ["b-old", 29990],
-    ["b-other-cellar", 49990],
+    ["b-new", 42550, "2026-06-15", "2026-06-16T12:00:00.000Z"],
+    ["b-old", 29990, "2026-07-01", "2026-08-01 10:00:00"],
+    ["b-other-cellar", 49990, "2026-08-05", "2026-08-05 10:00:00"],
   ]);
   db.close();
 });
