@@ -4,6 +4,11 @@ import test from "node:test";
 import initSqlJs from "sql.js";
 import { ACCOUNTING_ACTIVITY_SQL, normalizeAccountingActivityQueryRows } from "../lib/accounting-activity-query";
 import { buildAccountingActivities } from "../lib/wine-accounting";
+import {
+  CONFIRMED_WINE_SOURCES_SQL,
+  groupConfirmedWineSources,
+  type ConfirmedWineSourceRow,
+} from "../lib/wine-sources";
 
 async function applyMigration(db: { run(sql: string): unknown }, name: string): Promise<void> {
   const migrationDirectory = new URL("../drizzle/", import.meta.url);
@@ -84,6 +89,51 @@ test("same barcode supports multiple vintages without cross-cellar leakage", asy
   assert.deepEqual(vintages, ["2019", "2021"]);
   const hidden = db.exec("SELECT p.name FROM wine_products p JOIN memberships m ON m.cellar_id=p.cellar_id WHERE m.user_id='u1'")[0].values.flat();
   assert.deepEqual(hidden, ["Vin A"]);
+  db.close();
+});
+
+test("confirmed wine sources include every cited source without cross-cellar leakage", async () => {
+  const db = await database();
+  db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A'),('u2','b@example.no','B')");
+  db.run("INSERT INTO cellars (id,name,created_by) VALUES ('c1','A sitt','u1'),('c2','B sitt','u2')");
+  db.run(`INSERT INTO wine_products (id,cellar_id,barcode,name)
+    VALUES ('p1','c1','7090057530011','Vin A'),('p2','c2','7090057530028','Vin B')`);
+  db.run(`INSERT INTO wine_vintages (id,product_id,vintage_label)
+    VALUES ('v1','p1','2022'),('v2','p2','2023')`);
+  db.run(`INSERT INTO identification_runs
+    (id,cellar_id,requested_by,barcode,image_set_hash,prompt_version,schema_version,expires_at)
+    VALUES ('run1','c1','u1','7090057530011','images-1','prompt','schema','9999-12-31'),
+           ('run2','c2','u2','7090057530028','images-2','prompt','schema','9999-12-31')`);
+  db.run(`INSERT INTO identification_candidates
+    (id,run_id,candidate_id,ordinal,confidence,payload_json)
+    VALUES ('candidate-row-1','run1','candidate-1',0,'high',
+      '{"fieldClaims":[{"field":"name","origin":"external","sourceIds":["source-1","source-2"]},{"field":"name","origin":"label","sourceIds":["source-label"]}]}'),
+      ('candidate-row-2','run2','candidate-2',0,'high',
+      '{"fieldClaims":[{"field":"name","origin":"external","sourceIds":["source-other"]}]}')`);
+  db.run(`INSERT INTO identification_sources
+    (id,run_id,source_id,url,title,retrieved_at,source_type)
+    VALUES ('source-row-1','run1','source-1','https://producer.example/wine','Faktaark','2026-08-10','web'),
+      ('source-row-2','run1','source-2','https://review.example/wine','Omtale','2026-08-10','web'),
+      ('source-row-label','run1','source-label','https://labels.example/private-image','Etikettbilde','2026-08-10','other'),
+      ('source-row-unused','run1','source-unused','https://unused.example/wine','Ikke sitert','2026-08-10','web'),
+      ('source-row-other','run2','source-other','https://hidden.example/wine','Skjult','2026-08-10','web')`);
+  db.run(`INSERT INTO identification_confirmations
+    (id,run_id,candidate_id,cellar_id,confirmed_by,product_id,vintage_id,confirmed_payload_json)
+    VALUES ('confirmation-1','run1','candidate-1','c1','u1','p1','v1','{}'),
+      ('confirmation-2','run2','candidate-2','c2','u2','p2','v2','{}')`);
+
+  const statement = db.prepare(CONFIRMED_WINE_SOURCES_SQL);
+  statement.bind(["c1", "c1"]);
+  const rows: ConfirmedWineSourceRow[] = [];
+  while (statement.step()) rows.push(statement.getAsObject() as ConfirmedWineSourceRow);
+  statement.free();
+
+  const grouped = groupConfirmedWineSources(rows);
+  assert.deepEqual(grouped.get("v1")?.map((source) => [source.title, source.url]), [
+    ["Faktaark", "https://producer.example/wine"],
+    ["Omtale", "https://review.example/wine"],
+  ]);
+  assert.equal(grouped.has("v2"), false);
   db.close();
 });
 

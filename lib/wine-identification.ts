@@ -8,7 +8,7 @@ import {
 } from "./wine-profile";
 
 export const WINE_IDENTIFICATION_SCHEMA_VERSION = "wine-identification.v3";
-export const WINE_IDENTIFICATION_PROMPT_VERSION = "wine-label.prompt.v4";
+export const WINE_IDENTIFICATION_PROMPT_VERSION = "wine-label.prompt.v5";
 
 export type IdentificationStatus = "identified" | "ambiguous" | "insufficient_image" | "not_found";
 export type IdentificationConfidence = "high" | "medium" | "low";

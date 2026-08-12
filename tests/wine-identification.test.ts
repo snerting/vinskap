@@ -97,6 +97,8 @@ test("accepts a valid identified response without fallback", async () => {
   assert.match(requestBody, /norsk bokmål/i);
   assert.match(requestBody, /storageTemperatureC/);
   assert.match(requestBody, /servingTemperatureC/);
+  assert.match(requestBody, /Etikettbilder.*aldri.*kilder/);
+  assert.match(requestBody, /kun inneholde nettsider eller dokumenter hentet fra internett/);
 });
 
 test("identifies from one front label without presenting an internal session as a barcode", async () => {

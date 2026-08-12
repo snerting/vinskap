@@ -11,6 +11,7 @@ import {
 import { labelImageIdFromUrl, labelImageUrl } from "@/lib/label-image-retention";
 import { estimateDrinkWindow, normalizeBarcode, normalizeVintage, parseStringList, safeJsonList } from "@/lib/wine-logic";
 import { SERVING_STYLE_VALUES, normalizeFoodPairings, normalizeServingStyle } from "@/lib/wine-profile";
+import { candidateInternetSourceIds } from "@/lib/wine-sources";
 import { ensureAppUser, getAppUser, jsonError, requireMember } from "@/lib/server-auth";
 import { isValidPurchaseDate, parsePurchasePriceOre, stableMiddayTimestamp, todayInTimeZone } from "@/lib/purchase";
 
@@ -378,20 +379,26 @@ export async function POST(request: Request) {
       let identificationCandidate: Record<string, unknown> | null = null;
       if (identificationRunId || identificationCandidateId) {
         if (!identificationRunId || !identificationCandidateId) fail("Forslaget kunne ikke lagres. Prøv på nytt eller registrer manuelt.");
-        const candidateRow = await database.prepare(`SELECT c.payload_json AS payloadJson,
-          (SELECT s.url FROM identification_sources s WHERE s.run_id = r.id ORDER BY s.rowid ASC LIMIT 1) AS sourceUrl
+        const candidateRow = await database.prepare(`SELECT c.payload_json AS payloadJson
           FROM identification_candidates c JOIN identification_runs r ON r.id = c.run_id
           WHERE r.id = ? AND c.candidate_id = ? AND r.cellar_id = ? AND r.requested_by = ?
             AND r.status = 'completed' LIMIT 1`)
           .bind(identificationRunId, identificationCandidateId, cellarId, user.userId)
-          .first<{ payloadJson: string; sourceUrl: string | null }>();
+          .first<{ payloadJson: string }>();
         if (!candidateRow) fail("Forslaget kunne ikke lagres. Prøv på nytt eller registrer manuelt.", 404);
         try {
           identificationCandidate = JSON.parse(candidateRow.payloadJson) as Record<string, unknown>;
         } catch {
           fail("Forslaget kunne ikke lagres. Prøv på nytt eller registrer manuelt.", 409);
         }
-        sourceUrl = candidateRow.sourceUrl;
+        const internetSourceIds = candidateInternetSourceIds(identificationCandidate);
+        const candidateSources = await database.prepare(`SELECT source_id AS sourceId, url
+          FROM identification_sources WHERE run_id = ? ORDER BY rowid ASC`)
+          .bind(identificationRunId)
+          .all<{ sourceId: string; url: string }>();
+        sourceUrl = (candidateSources.results ?? []).find((source) =>
+          internetSourceIds.has(source.sourceId),
+        )?.url ?? null;
         dataSource = "openai_label";
       }
 

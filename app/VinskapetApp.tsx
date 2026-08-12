@@ -114,6 +114,15 @@ type UnpricedBottle = {
   imageUrl: string | null;
 };
 
+type WineSource = {
+  sourceId: string;
+  url: string;
+  title: string;
+  publisher: string | null;
+  retrievedAt: string | null;
+  sourceType: string;
+};
+
 type Wine = {
   vintageId: string;
   productId: string;
@@ -127,6 +136,7 @@ type Wine = {
   imageUrl: string | null;
   dataSource: string;
   sourceUrl: string | null;
+  sources: WineSource[];
   vintage: string;
   drinkStart: string | null;
   drinkEnd: string | null;
@@ -316,7 +326,7 @@ async function parseResponse<T>(response: Response): Promise<T> {
   return payload;
 }
 
-function Modal({ title, onClose, children, className = "", closeDisabled = false }: { title: string; onClose: () => void; children: ReactNode; className?: string; closeDisabled?: boolean }) {
+function Modal({ title, onClose, children, className = "", closeDisabled = false, backAction = false }: { title: string; onClose: () => void; children: ReactNode; className?: string; closeDisabled?: boolean; backAction?: boolean }) {
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const modalRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
@@ -331,6 +341,7 @@ function Modal({ title, onClose, children, className = "", closeDisabled = false
       else modalRef.current?.focus();
     });
     const handleKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
       if (event.key === "Escape" && !closeDisabledRef.current) {
         onCloseRef.current();
         return;
@@ -366,8 +377,8 @@ function Modal({ title, onClose, children, className = "", closeDisabled = false
       <section ref={modalRef} className={`modal-card ${className}`} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
         <header className="modal-header">
           <h2>{title}</h2>
-          <button ref={closeButtonRef} className="icon-button" type="button" onClick={onClose} aria-label="Lukk" disabled={closeDisabled}>
-            <X aria-hidden="true" />
+          <button ref={closeButtonRef} className="icon-button" type="button" onClick={onClose} aria-label={backAction ? "Tilbake til vindetaljer" : "Lukk"} disabled={closeDisabled}>
+            {backAction ? <ArrowLeft aria-hidden="true" /> : <X aria-hidden="true" />}
           </button>
         </header>
         {children}
@@ -2277,6 +2288,19 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
   const removedCount = Math.max(0, wine.totalCount - wine.availableCount - wine.consumedCount);
   const publicBarcode = /^\d{8}$|^\d{12,14}$/.test(wine.barcode) ? wine.barcode : null;
   const publicSourceUrl = wine.sourceUrl && /^https?:\/\//i.test(wine.sourceUrl) ? wine.sourceUrl : null;
+  const savedPublicSources = (wine.sources ?? []).filter((source) => /^https?:\/\//i.test(source.url));
+  const detailSources: WineSource[] = savedPublicSources.length > 0
+    ? savedPublicSources
+    : publicSourceUrl
+      ? [{
+          sourceId: "legacy",
+          url: publicSourceUrl,
+          title: "Kilde til vinopplysningene",
+          publisher: null,
+          retrievedAt: null,
+          sourceType: "legacy",
+        }]
+      : [];
   const hasTasteProfile = wine.foodPairings.length > 0 || wine.servingStyle !== "unknown" || wine.aromas.length > 0 || wine.flavors.length > 0 || Boolean(wine.tastingNote);
   const storageTemperature = temperatureRange(wine.storageTemperatureMinC, wine.storageTemperatureMaxC);
   const servingTemperature = temperatureRange(wine.servingTemperatureMinC, wine.servingTemperatureMaxC);
@@ -2300,8 +2324,39 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
   const normalizedTagSearch = normalizeTagQuery(tagQuery);
   const matchingPickerTags = orderedPickerTags.filter((tag) => !normalizedTagSearch || normalizeTagQuery(tag.name).includes(normalizedTagSearch));
   const exactTagMatch = normalizedTagSearch ? tags.find((tag) => tagNamesMatch(tag.name, tagQuery)) : undefined;
+  const tagPickerHeadingId = `tag-picker-heading-${wine.vintageId}`;
+  const tagPickerView = (
+    <section className="tag-picker-view" id={`tag-picker-${wine.vintageId}`} aria-labelledby={tagPickerHeadingId}>
+      <div className="tag-picker-view__intro">
+        <span className="eyebrow">Organiser vinen</span>
+        <h3 id={tagPickerHeadingId}>Velg merkelapper</h3>
+        <p>Finn en merkelapp eller opprett en ny. Endringene lagres med én gang.</p>
+      </div>
+      <div className="tag-picker-view__controls">
+        <label className="tag-picker-search" htmlFor={`tag-search-${wine.vintageId}`}><span>Søk eller opprett merkelapp</span><span className="search-field"><Search aria-hidden="true" /><input ref={tagSearchInputRef} id={`tag-search-${wine.vintageId}`} type="search" value={tagQuery} onChange={(event) => { setTagQuery(event.target.value); setTagError(null); }} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); if (tagQuery) setTagQuery(""); else closeTagPicker(); } }} placeholder="Skriv et navn …" maxLength={60} /></span></label>
+        <div className="tag-picker-status" aria-live="polite"><span>{matchingPickerTags.length} treff</span><b>{selectedTags.length} valgt</b></div>
+      </div>
+      <div className="tag-picker-results">
+        {matchingPickerTags.length ? <ul className="tag-picker-list" aria-label="Tilgjengelige merkelapper">
+          {matchingPickerTags.map((tag) => {
+            const selected = wine.tagIds.includes(tag.id);
+            const rowBusy = tagBusyIds.includes(tag.id);
+            return <li key={tag.id}><button type="button" className={selected ? "selected" : ""} aria-pressed={selected} aria-busy={rowBusy} disabled={rowBusy || tagBusy} onClick={() => void toggle(tag)}><span className={`tag-dot tag-dot--${tag.color}`} aria-hidden="true" /><span><b>{tag.name}</b><small>{tag.wineCount} {tag.wineCount === 1 ? "vin" : "viner"}</small></span><span className="tag-picker-check">{rowBusy ? <LoaderCircle className="spin" aria-hidden="true" /> : selected ? <Check aria-hidden="true" /> : null}</span></button></li>;
+          })}
+        </ul> : <p className="tag-picker-empty">{tags.length ? `Ingen merkelapper matcher «${tagQuery.trim()}».` : "Ingen merkelapper ennå. Søk for å opprette den første."}</p>}
+      </div>
+      {normalizedTagSearch && !exactTagMatch && <button className="tag-picker-create" type="button" onClick={() => void createAndAssignTag()} disabled={tagBusy}><Plus aria-hidden="true" /><span><b>Opprett «{tagQuery.trim()}»</b><small>og legg til på denne vinen</small></span>{tagBusy ? <LoaderCircle className="spin" aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}</button>}
+      {tagError && <p className="form-error tag-picker-view__error" role="alert"><AlertTriangle aria-hidden="true" />{tagError}</p>}
+      <div className="tag-picker-view__footer">
+        <span><CircleCheck aria-hidden="true" /><span><b>{selectedTags.length} valgt</b><small>Lagres automatisk</small></span></span>
+        <button className="primary-button tag-picker-done" type="button" onClick={closeTagPicker}>Ferdig</button>
+      </div>
+      <p className="sr-only" aria-live="polite">{tagStatusMessage}</p>
+    </section>
+  );
   return (
-    <Modal title={editing ? `Rediger ${wine.name}` : `${wine.name} ${wine.vintage}`} onClose={onClose} className="wine-detail-modal">
+    <Modal title={showTagPicker ? `Merkelapper for ${wine.name}` : editing ? `Rediger ${wine.name}` : `${wine.name} ${wine.vintage}`} onClose={showTagPicker ? closeTagPicker : onClose} className={`wine-detail-modal${showTagPicker ? " wine-detail-modal--tag-picker" : ""}`} backAction={showTagPicker}>
+      {showTagPicker ? tagPickerView : <>
       <div className="detail-hero">
         <WineArtwork wine={wine} size="large" />
         <div>
@@ -2356,7 +2411,7 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
               {removedCount > 0 && <div><dt>Fjernet</dt><dd>{removedCount} {removedCount === 1 ? "flaske" : "flasker"}</dd></div>}
             </dl>
             {wine.drinkExplanation && <div className="drink-explanation"><b>Om den anbefalte perioden</b><p>{wine.drinkExplanation}</p></div>}
-            {publicSourceUrl && <a className="detail-source-link" href={publicSourceUrl} target="_blank" rel="noreferrer">Se kilden til vinopplysningene <ExternalLink aria-hidden="true" /></a>}
+            {detailSources.length > 0 && <div className="detail-sources"><b>{detailSources.length === 1 ? "Kilde til vinopplysningene" : `${detailSources.length} kilder til vinopplysningene`}</b>{detailSources.map((source) => <a href={source.url} target="_blank" rel="noreferrer" key={`${source.sourceId}-${source.url}`}><span><strong>{source.title}</strong>{source.publisher && source.publisher !== source.title && <small>{source.publisher}</small>}</span><ExternalLink aria-hidden="true" /></a>)}</div>}
           </section>}
         </div>
         <section className="detail-section tag-section">
@@ -2368,24 +2423,8 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
               {selectedTags.length > visibleSelectedTags.length && <span className="tag-selection-more">+{selectedTags.length - visibleSelectedTags.length} flere</span>}
               {!selectedTags.length && <p>Ingen merkelapper valgt.</p>}
             </div>
-            <button ref={tagPickerTriggerRef} className="secondary-button tag-picker-trigger" type="button" aria-expanded={showTagPicker} aria-controls={`tag-picker-${wine.vintageId}`} onClick={() => showTagPicker ? closeTagPicker() : openTagPicker()}><Tags aria-hidden="true" /> {showTagPicker ? "Lukk velger" : selectedTags.length ? "Endre merkelapper" : "Legg til merkelapper"}</button>
+            <button ref={tagPickerTriggerRef} className="secondary-button tag-picker-trigger" type="button" aria-expanded={showTagPicker} aria-controls={`tag-picker-${wine.vintageId}`} onClick={openTagPicker}><Tags aria-hidden="true" /> {selectedTags.length ? "Endre merkelapper" : "Legg til merkelapper"}</button>
           </div>
-
-          {showTagPicker && <div className="tag-picker-panel" id={`tag-picker-${wine.vintageId}`}>
-            <label className="tag-picker-search" htmlFor={`tag-search-${wine.vintageId}`}><span>Søk eller opprett merkelapp</span><span className="search-field"><Search aria-hidden="true" /><input ref={tagSearchInputRef} id={`tag-search-${wine.vintageId}`} type="search" value={tagQuery} onChange={(event) => { setTagQuery(event.target.value); setTagError(null); }} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); if (tagQuery) setTagQuery(""); else closeTagPicker(); } }} placeholder="Skriv et navn …" maxLength={60} /></span></label>
-            <div className="tag-picker-status" aria-live="polite"><span>{matchingPickerTags.length} treff</span><b>{selectedTags.length} valgt</b></div>
-            {matchingPickerTags.length ? <ul className="tag-picker-list" aria-label="Tilgjengelige merkelapper">
-              {matchingPickerTags.map((tag) => {
-                const selected = wine.tagIds.includes(tag.id);
-                const rowBusy = tagBusyIds.includes(tag.id);
-                return <li key={tag.id}><button type="button" className={selected ? "selected" : ""} aria-pressed={selected} aria-busy={rowBusy} disabled={rowBusy || tagBusy} onClick={() => void toggle(tag)}><span className={`tag-dot tag-dot--${tag.color}`} aria-hidden="true" /><span><b>{tag.name}</b><small>{tag.wineCount} {tag.wineCount === 1 ? "vin" : "viner"}</small></span><span className="tag-picker-check">{rowBusy ? <LoaderCircle className="spin" aria-hidden="true" /> : selected ? <Check aria-hidden="true" /> : null}</span></button></li>;
-              })}
-            </ul> : <p className="tag-picker-empty">{tags.length ? `Ingen merkelapper matcher «${tagQuery.trim()}».` : "Ingen merkelapper ennå. Søk for å opprette den første."}</p>}
-            {normalizedTagSearch && !exactTagMatch && <button className="tag-picker-create" type="button" onClick={() => void createAndAssignTag()} disabled={tagBusy}><Plus aria-hidden="true" /><span><b>Opprett «{tagQuery.trim()}»</b><small>og legg til på denne vinen</small></span>{tagBusy ? <LoaderCircle className="spin" aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}</button>}
-            <button className="primary-button tag-picker-done" type="button" onClick={closeTagPicker}>Ferdig</button>
-          </div>}
-          {tagError && <p className="form-error" role="alert"><AlertTriangle aria-hidden="true" />{tagError}</p>}
-          <p className="sr-only" aria-live="polite">{tagStatusMessage}</p>
         </section>
         {showAddForm && <form className="detail-add-form" id="detail-add-panel" ref={addFormRef} role="region" aria-labelledby="detail-add-heading" onSubmit={add}>
           <div className="detail-add-form__heading"><span className="eyebrow">Ny flaske</span><h3 id="detail-add-heading" tabIndex={-1}>Legg til i vinskapet</h3><p>Datoen er satt til i dag. Pris er valgfritt.</p></div>
@@ -2412,6 +2451,7 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
           <div className="button-row"><button className="text-button" type="button" onClick={() => setShowRemoveForm(false)} disabled={busy}>Avbryt</button><button className="danger-button" disabled={busy || !wine.availableCount}>{busy ? <LoaderCircle className="spin" /> : <Trash2 />} Fjern flaske</button></div>
         </form>}
         <div className="detail-actions"><button className="secondary-button" type="button" onClick={() => { setShowAddForm(false); setShowRemoveForm(false); setEditError(null); setEditing(true); }}><Pencil aria-hidden="true" /> Rediger</button><button className="secondary-button" type="button" aria-expanded={showAddForm} aria-controls="detail-add-panel" onClick={() => showAddForm ? setShowAddForm(false) : openAddForm()} disabled={busy}>{showAddForm ? <X aria-hidden="true" /> : <Plus aria-hidden="true" />} {showAddForm ? "Lukk" : "Legg til"}</button><button className="secondary-button detail-remove-button" type="button" aria-expanded={showRemoveForm} aria-controls="detail-remove-panel" onClick={() => showRemoveForm ? setShowRemoveForm(false) : openRemoveForm()} disabled={busy || !wine.availableCount}>{showRemoveForm ? <X aria-hidden="true" /> : <Trash2 aria-hidden="true" />} {showRemoveForm ? "Lukk" : "Fjern"}</button><button className="primary-button" type="button" onClick={() => void onDrink(wine)} disabled={!wine.availableCount}><WineIcon aria-hidden="true" /> Drikk én</button></div>
+      </>}
       </>}
     </Modal>
   );

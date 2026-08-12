@@ -8,6 +8,12 @@ import {
 import { buildAccountingActivities } from "@/lib/wine-accounting";
 import { safeJsonList } from "@/lib/wine-logic";
 import { normalizeFoodPairings, normalizeServingStyle } from "@/lib/wine-profile";
+import {
+  CONFIRMED_WINE_SOURCES_SQL,
+  groupConfirmedWineSources,
+  wineSourcesForVintage,
+  type ConfirmedWineSourceRow,
+} from "@/lib/wine-sources";
 import { ensureAppUser, getAppUser, jsonError } from "@/lib/server-auth";
 
 export const dynamic = "force-dynamic";
@@ -101,6 +107,7 @@ export async function GET(request: Request) {
       accountingResult,
       accountingActivityResult,
       unpricedBottlesResult,
+      wineSourcesResult,
     ] = await database.batch([
       database.prepare(`SELECT u.id, u.email, u.display_name AS displayName, m.joined_at AS joinedAt
         FROM memberships m JOIN users u ON u.id = m.user_id
@@ -195,10 +202,14 @@ export async function GET(request: Request) {
         ORDER BY CASE b.status WHEN 'available' THEN 0 ELSE 1 END,
           COALESCE(c.consumed_at, b.purchase_date) DESC, p.name COLLATE NOCASE ASC`)
         .bind(cellar.id, cellar.id),
+      database.prepare(CONFIRMED_WINE_SOURCES_SQL).bind(cellar.id, cellar.id),
     ]);
 
     const availableBottlesByVintage = groupAvailableBottles(
       availableBottlesResult as D1Result<AvailableBottleRow>,
+    );
+    const wineSourcesByVintage = groupConfirmedWineSources(
+      list(wineSourcesResult as D1Result<ConfirmedWineSourceRow>),
     );
     const wines = list(winesResult as D1Result<Record<string, unknown>>).map((wine) => ({
       ...wine,
@@ -222,6 +233,11 @@ export async function GET(request: Request) {
       vintageAiManualFields: parseAiManualFields(
         typeof wine.vintageAiManualFieldsJson === "string" ? wine.vintageAiManualFieldsJson : null,
         VINTAGE_AI_MANUAL_FIELD_NAMES,
+      ),
+      sources: wineSourcesForVintage(
+        wineSourcesByVintage,
+        String(wine.vintageId),
+        wine.dataSource === "openai_label" ? null : wine.sourceUrl,
       ),
       tagIds: typeof wine.tagIds === "string" && wine.tagIds ? wine.tagIds.split(",") : [],
       availableBottles: availableBottlesByVintage.get(String(wine.vintageId)) ?? [],

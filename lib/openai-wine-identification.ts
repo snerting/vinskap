@@ -59,6 +59,7 @@ Regler:
 - Bruk web_search bare når etikett og databasekontekst ikke er nok. Søk i denne rekkefølgen: produsent/teknisk datablad, offisiell importør, monopol eller offisiell forhandler, appellasjonsorganisasjon, anerkjent vinpublikasjon.
 - Kopierte nettsider er ikke uavhengig bekreftelse. Behold og forklar motstridende kilder.
 - Alle eksterne felt må peke til sourceIds. Kilder skal ha klikkbar URL, tittel, utgiver, hentetidspunkt, type og støttede felt.
+- Etikettbilder, brukerbilder og synlige etikettfakta skal aldri opprettes som kilder. sources skal kun inneholde nettsider eller dokumenter hentet fra internett.
 - Lagringstid er et kildebelagt intervall. Ikke presenter ett år som ubetinget fasit.
 - storageAdvice skal kort beskrive anbefalt oppbevaring, for eksempel mørkt, rolig og med stabil temperatur. Ikke gjenta temperaturtall i friteksten.
 - storageTemperatureC skal være et realistisk temperaturintervall i grader Celsius for oppbevaring av den konkrete vinen. servingTemperatureC skal være anbefalt temperaturintervall når vinen drikkes. Bruk null når grunnlaget er for svakt, og skill tydelig mellom oppbevarings- og drikketemperatur.

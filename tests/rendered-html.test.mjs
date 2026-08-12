@@ -52,9 +52,28 @@ test("keeps Profile compact and provides dedicated searchable tag workflows", as
   assert.match(source, /className="profile-card tag-library-card"/);
   assert.match(source, /function TagManagerScreen\(/);
   assert.match(source, />Søk i merkelapper</);
-  assert.match(source, /className="tag-picker-panel"/);
+  assert.match(source, /className="tag-picker-view"/);
   assert.match(source, />Søk eller opprett merkelapp</);
   assert.doesNotMatch(source, /showTagCreator|className="tag-picker"/);
+});
+
+test("opens wine tags as a dedicated, bounded subview of the wine dialog", async () => {
+  const source = await readFile(new URL("../app/VinskapetApp.tsx", import.meta.url), "utf8");
+  const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+  const detailStart = source.indexOf("function WineDetail(");
+  const detailEnd = source.indexOf("function ConsumptionReview(", detailStart);
+  const detailSource = source.slice(detailStart, detailEnd);
+
+  assert.match(detailSource, /showTagPicker \? tagPickerView/);
+  assert.match(detailSource, /wine-detail-modal--tag-picker/);
+  assert.match(detailSource, /backAction=\{showTagPicker\}/);
+  assert.match(detailSource, /Endringene lagres med én gang\./);
+  assert.match(detailSource, /className="tag-picker-view__footer"/);
+  assert.doesNotMatch(detailSource, /showTagPicker && <div className="tag-picker-panel"/);
+  assert.match(source, /if \(event\.defaultPrevented\) return;/);
+  assert.match(styles, /\.wine-detail-modal--tag-picker \{[^}]*overflow: hidden/);
+  assert.match(styles, /\.tag-picker-list \{[^}]*max-height: 304px;[^}]*overflow-y: auto/);
+  assert.match(styles, /\.tag-picker-list \{[^}]*overscroll-behavior: contain/);
 });
 
 test("uses the cellar list as the active indicator and names each owner", async () => {
@@ -134,6 +153,21 @@ test("copies the wine name from the detail modal with accessible feedback", asyn
   assert.match(styles, /\.detail-name-row \{[^}]*display: flex/);
   assert.match(styles, /\.detail-name-copy\.is-copied/);
   assert.match(styles, /\.detail-name-copy\.is-error/);
+});
+
+test("shows every saved wine source as a separate external link", async () => {
+  const source = await readFile(new URL("../app/VinskapetApp.tsx", import.meta.url), "utf8");
+  const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+  const detailStart = source.indexOf("function WineDetail(");
+  const detailEnd = source.indexOf("function ConsumptionReview(", detailStart);
+  const detailSource = source.slice(detailStart, detailEnd);
+
+  assert.match(detailSource, /wine\.sources/);
+  assert.match(detailSource, /detailSources\.map\(\(source\) =>/);
+  assert.match(detailSource, /kilder til vinopplysningene/);
+  assert.match(detailSource, /href=\{source\.url\} target="_blank" rel="noreferrer"/);
+  assert.match(detailSource, /<strong>\{source\.title\}<\/strong>/);
+  assert.match(styles, /\.detail-sources a \{[^}]*display: flex/);
 });
 
 test("lets members edit bottle dates and the complete wine profile while preserving AI provenance", async () => {

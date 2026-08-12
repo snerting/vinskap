@@ -707,7 +707,9 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
     setBusy(true);
     try {
       const source = selectedCandidate && identification
-        ? identification.sources.find((item) => selectedCandidate.fieldClaims.some((claim) => claim.sourceIds.includes(item.sourceId))) ?? identification.sources[0]
+        ? identification.sources.find((item) => selectedCandidate.fieldClaims.some((claim) =>
+            claim.origin === "external" && claim.sourceIds.includes(item.sourceId),
+          ))
         : null;
       await action({
         action: "addWine",
@@ -893,7 +895,9 @@ function QualityFeedback({ image, onAccept }: { image: CapturedImage; onAccept: 
 function CandidateCard({ candidate, identification, onChoose }: { candidate: WineCandidate; identification: WineIdentification; onChoose: () => void }) {
   const confidence = confidenceCopy[candidate.confidence];
   const servingStyle = SERVING_STYLE_COPY[candidate.servingStyle];
-  const sourceIds = new Set(candidate.fieldClaims.flatMap((claim) => claim.sourceIds));
+  const sourceIds = new Set(candidate.fieldClaims
+    .filter((claim) => claim.origin === "external")
+    .flatMap((claim) => claim.sourceIds));
   const sources = identification.sources.filter((source) => sourceIds.has(source.sourceId));
   const foodPairings = candidate.foodPairings.map((pairing) => FOOD_PAIRING_OPTIONS.find((option) => option.value === pairing)?.label ?? pairing);
   const hasSensoryProfile = candidate.aromas.length > 0 || candidate.flavors.length > 0 || Boolean(candidate.tastingNote);
