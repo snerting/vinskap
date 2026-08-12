@@ -2112,6 +2112,8 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
   const removeFormRef = useRef<HTMLFormElement | null>(null);
   const tagPickerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const tagSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const tagPickerScrollPositionRef = useRef(0);
+  const shouldRestoreTagPickerScrollRef = useRef(false);
   const nameCopyResetRef = useRef<number | null>(null);
   useEffect(() => () => {
     if (nameCopyResetRef.current !== null) window.clearTimeout(nameCopyResetRef.current);
@@ -2126,6 +2128,17 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
     });
     return () => window.cancelAnimationFrame(frame);
   }, [showAddForm, showRemoveForm]);
+  useEffect(() => {
+    if (showTagPicker || !shouldRestoreTagPickerScrollRef.current) return;
+    shouldRestoreTagPickerScrollRef.current = false;
+    const frame = window.requestAnimationFrame(() => {
+      const trigger = tagPickerTriggerRef.current;
+      const detailModal = trigger?.closest<HTMLElement>(".wine-detail-modal");
+      if (detailModal) detailModal.scrollTop = tagPickerScrollPositionRef.current;
+      trigger?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [showTagPicker]);
   const copyWineName = async () => {
     if (nameCopyResetRef.current !== null) window.clearTimeout(nameCopyResetRef.current);
     try {
@@ -2226,6 +2239,9 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
     } finally { setTagBusy(false); }
   };
   const openTagPicker = () => {
+    const detailModal = tagPickerTriggerRef.current?.closest<HTMLElement>(".wine-detail-modal");
+    tagPickerScrollPositionRef.current = detailModal?.scrollTop ?? 0;
+    shouldRestoreTagPickerScrollRef.current = true;
     setTagPickerOrder(orderTagsForPicker(tags, wine.tagIds).map((tag) => tag.id));
     setTagQuery("");
     setTagError(null);
@@ -2236,7 +2252,6 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
     setShowTagPicker(false);
     setTagQuery("");
     setTagError(null);
-    window.requestAnimationFrame(() => tagPickerTriggerRef.current?.focus({ preventScroll: true }));
   };
   const openAddForm = () => {
     setPurchase(defaultPurchaseDetails());

@@ -70,6 +70,9 @@ test("opens wine tags as a dedicated, bounded subview of the wine dialog", async
   assert.match(detailSource, /Endringene lagres med én gang\./);
   assert.match(detailSource, /className="tag-picker-view__footer"/);
   assert.doesNotMatch(detailSource, /showTagPicker && <div className="tag-picker-panel"/);
+  assert.match(detailSource, /tagPickerScrollPositionRef\.current = detailModal\?\.scrollTop \?\? 0/);
+  assert.match(detailSource, /detailModal\.scrollTop = tagPickerScrollPositionRef\.current/);
+  assert.match(detailSource, /trigger\?\.focus\(\{ preventScroll: true \}\)/);
   assert.match(source, /if \(event\.defaultPrevented\) return;/);
   assert.match(styles, /\.wine-detail-modal--tag-picker \{[^}]*overflow: hidden/);
   assert.match(styles, /\.wine-detail-modal--tag-picker \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
