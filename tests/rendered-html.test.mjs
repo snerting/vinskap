@@ -72,6 +72,7 @@ test("opens wine tags as a dedicated, bounded subview of the wine dialog", async
   assert.doesNotMatch(detailSource, /showTagPicker && <div className="tag-picker-panel"/);
   assert.match(source, /if \(event\.defaultPrevented\) return;/);
   assert.match(styles, /\.wine-detail-modal--tag-picker \{[^}]*overflow: hidden/);
+  assert.match(styles, /\.tag-picker-view \{[^}]*min-width: 0/);
   assert.match(styles, /\.tag-picker-list \{[^}]*max-height: 304px;[^}]*overflow-y: auto/);
   assert.match(styles, /\.tag-picker-list \{[^}]*overscroll-behavior: contain/);
 });
