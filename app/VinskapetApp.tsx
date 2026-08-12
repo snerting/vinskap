@@ -46,7 +46,7 @@ import {
   WalletCards,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Image from "next/image";
 import { prepareLabelImage } from "@/lib/image-quality";
 import { formatPurchasePriceInput, isPartialPurchasePrice, isValidPurchaseDate, isValidPurchasePrice } from "@/lib/purchase";
@@ -2128,16 +2128,13 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
     });
     return () => window.cancelAnimationFrame(frame);
   }, [showAddForm, showRemoveForm]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (showTagPicker || !shouldRestoreTagPickerScrollRef.current) return;
     shouldRestoreTagPickerScrollRef.current = false;
-    const frame = window.requestAnimationFrame(() => {
-      const trigger = tagPickerTriggerRef.current;
-      const detailModal = trigger?.closest<HTMLElement>(".wine-detail-modal");
-      if (detailModal) detailModal.scrollTop = tagPickerScrollPositionRef.current;
-      trigger?.focus({ preventScroll: true });
-    });
-    return () => window.cancelAnimationFrame(frame);
+    const trigger = tagPickerTriggerRef.current;
+    const detailModal = trigger?.closest<HTMLElement>(".wine-detail-modal");
+    if (detailModal) detailModal.scrollTop = tagPickerScrollPositionRef.current;
+    trigger?.focus({ preventScroll: true });
   }, [showTagPicker]);
   const copyWineName = async () => {
     if (nameCopyResetRef.current !== null) window.clearTimeout(nameCopyResetRef.current);
