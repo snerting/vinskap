@@ -732,7 +732,7 @@ select { appearance: none; padding-right: 36px; }
 .edit-form { padding: 20px; }
 .edit-form .button-row { justify-content: flex-end; margin-top: 18px; }
 .wine-detail-modal { max-width: 100%; overflow-x: hidden; overscroll-behavior: contain; }
-.wine-detail-modal--tag-picker { display: grid; min-width: 0; height: min(720px, calc(100svh - 20px)); grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
+.wine-detail-modal--tag-picker { display: grid; min-width: 0; height: min(720px, calc(100svh - 20px)); grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
 .wine-edit-form { display: grid; min-width: 0; max-width: 100%; gap: 16px; padding-bottom: 0; }
 .wine-edit-form__intro { display: grid; gap: 5px; }
 .wine-edit-form__intro h3 { margin: 2px 0 0; font-family: Georgia, serif; font-size: 1.55rem; font-weight: 500; letter-spacing: -.02em; }
