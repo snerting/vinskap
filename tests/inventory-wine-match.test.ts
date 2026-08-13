@@ -34,6 +34,7 @@ function candidate(overrides: Partial<WineCandidate> = {}): WineCandidate {
     warnings: [],
     fieldClaims: [],
     ...overrides,
+    vinmonopoletPriceNok: overrides.vinmonopoletPriceNok ?? null,
   };
 }
 

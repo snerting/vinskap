@@ -21,3 +21,29 @@ test("offers the Vinmonopolet fallback from labels without discarding a scanned 
   assert.doesNotMatch(identifySource, /setCode\(""\)/);
   assert.match(identifySource, /body:\s*JSON\.stringify\(\{[\s\S]*barcode[\s\S]*vinmonopoletUrl:\s*url[\s\S]*\}\)/);
 });
+
+test("prefills the editable purchase price from a Vinmonopolet candidate", async () => {
+  const source = await readFile(new URL("../app/WineScanDialog.tsx", import.meta.url), "utf8");
+  const formHelperStart = source.indexOf("function suggestedPurchasePrice");
+  const formHelperEnd = source.indexOf("function formFromProduct", formHelperStart);
+  const formHelperSource = source.slice(formHelperStart, formHelperEnd);
+  const chooseStart = source.indexOf("const chooseCandidate");
+  const chooseEnd = source.indexOf("const openManual", chooseStart);
+  const chooseSource = source.slice(chooseStart, chooseEnd);
+  const formStart = source.indexOf('{mode === "form"');
+  const formEnd = source.indexOf("</form>", formStart);
+  const formSource = source.slice(formStart, formEnd);
+
+  assert.notEqual(formHelperStart, -1, "expected a Vinmonopolet price formatter");
+  assert.match(formHelperSource, /candidate\.vinmonopoletPriceNok/);
+  assert.match(formHelperSource, /purchasePrice:\s*includeVinmonopoletPrice\s*\?\s*suggestedPurchasePrice\(candidate\)\s*:\s*""/);
+
+  assert.notEqual(chooseStart, -1, "expected the candidate selection callback");
+  assert.match(chooseSource, /formFromCandidate\(candidate,\s*identificationOrigin\s*===\s*"vinmonopolet"\)/);
+
+  assert.notEqual(formStart, -1, "expected the editable wine form");
+  assert.match(formSource, /<PurchaseFields/);
+  assert.match(formSource, /purchasePrice=\{form\.purchasePrice\}/);
+  assert.match(formSource, /onPurchasePriceChange=\{\(purchasePrice\)\s*=>\s*\{\s*setForm/);
+  assert.match(formSource, /Endre den til det du faktisk betalte/);
+});

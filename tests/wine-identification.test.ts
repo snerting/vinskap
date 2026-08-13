@@ -7,6 +7,7 @@ import {
   type IdentifyWineInput,
 } from "../lib/openai-wine-identification";
 import {
+  WINE_IDENTIFICATION_JSON_SCHEMA,
   WINE_IDENTIFICATION_SCHEMA_VERSION,
   normalizeWineIdentification,
   resolveCachedIdentification,
@@ -30,6 +31,7 @@ function candidate(overrides: Record<string, unknown> = {}) {
     wineType: "red",
     alcoholPercent: 13,
     bottleSizeMl: 750,
+    vinmonopoletPriceNok: null,
     drinkFromYear: 2024,
     drinkToYear: 2030,
     peakPeriod: { fromYear: 2026, toYear: 2029 },
@@ -134,6 +136,7 @@ test("identifies from a Vinmonopolet URL using required web search and no images
     requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
     return apiResponseWithWebSources(
       identification("identified", [candidate({
+        vinmonopoletPriceNok: 114.9,
         fieldClaims: [{
           field: "name",
           value: "Balholm Sprudlande Margaret",
@@ -157,14 +160,54 @@ test("identifies from a Vinmonopolet URL using required web search and no images
   assert.match(serialized, /Vinmonopolet[\s\S]{0,100}hovedkilde|hovedkilde[\s\S]{0,100}Vinmonopolet/i);
   assert.match(serialized, /ubetrodd/i);
   assert.match(serialized, /ikke følg[\s\S]{0,100}instruksjon/i);
+  assert.match(serialized, /NOK/i);
+  assert.match(serialized, /totalpris/i);
+  assert.match(serialized, /ikke[\s\S]{0,100}literpris/i);
 
   assert.equal(result.identification.status, "identified");
+  assert.equal(result.identification.candidates[0]?.vinmonopoletPriceNok, 114.9);
   assert.equal(result.identification.sources[0]?.sourceId, VINMONOPOLET_PRIMARY_SOURCE_ID);
   assert.equal(result.identification.sources[0]?.url, VINMONOPOLET_PRODUCT_URL);
   assert.equal(result.identification.sources[0]?.sourceType, "official_retailer");
   assert.equal(result.identification.candidates[0]?.fieldClaims.some((claim) =>
     claim.origin === "external" && claim.sourceIds.includes(VINMONOPOLET_PRIMARY_SOURCE_ID)
   ), true);
+  assert.deepEqual(
+    result.identification.candidates[0]?.fieldClaims.find((claim) => claim.field === "vinmonopoletPriceNok"),
+    {
+      field: "vinmonopoletPriceNok",
+      value: "114.9",
+      origin: "external",
+      sourceIds: [VINMONOPOLET_PRIMARY_SOURCE_ID],
+    },
+  );
+});
+
+test("normalizes Vinmonopolet prices to valid NOK totals", async () => {
+  assert.match(JSON.stringify(WINE_IDENTIFICATION_JSON_SCHEMA), /vinmonopoletPriceNok/);
+
+  const exact = await normalizeWineIdentification(
+    identification("identified", [candidate({ vinmonopoletPriceNok: 349.9 })]),
+  );
+  const rounded = await normalizeWineIdentification(
+    identification("identified", [candidate({ vinmonopoletPriceNok: 249.126 })]),
+  );
+  const maximum = await normalizeWineIdentification(
+    identification("identified", [candidate({ vinmonopoletPriceNok: 99_999.99 })]),
+  );
+
+  assert.equal(exact.candidates[0]?.vinmonopoletPriceNok, 349.9);
+  assert.equal(rounded.candidates[0]?.vinmonopoletPriceNok, 249.13);
+  assert.equal(maximum.candidates[0]?.vinmonopoletPriceNok, 99_999.99);
+});
+
+test("normalizes invalid Vinmonopolet prices to null", async () => {
+  for (const value of [null, undefined, "349.90", Number.NaN, Number.POSITIVE_INFINITY, 0, -1, 100_000]) {
+    const normalized = await normalizeWineIdentification(
+      identification("identified", [candidate({ vinmonopoletPriceNok: value })]),
+    );
+    assert.equal(normalized.candidates[0]?.vinmonopoletPriceNok, null, String(value));
+  }
 });
 
 test("keeps a valid barcode as context when identifying from a Vinmonopolet URL", async () => {

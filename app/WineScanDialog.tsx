@@ -270,7 +270,17 @@ function candidateWineType(value: string | null): string {
   return "other";
 }
 
-function formFromCandidate(candidate: WineCandidate): WineForm {
+function suggestedPurchasePrice(candidate: WineCandidate): string {
+  const value = candidate.vinmonopoletPriceNok;
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return "";
+  return new Intl.NumberFormat("nb-NO", {
+    useGrouping: false,
+    minimumFractionDigits: Number.isInteger(value) ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(value);
+}
+
+function formFromCandidate(candidate: WineCandidate, includeVinmonopoletPrice = false): WineForm {
   return {
     name: candidate.name ?? "",
     producer: candidate.producer ?? "",
@@ -283,6 +293,7 @@ function formFromCandidate(candidate: WineCandidate): WineForm {
     drinkStart: candidate.drinkFromYear ? `${candidate.drinkFromYear}-01` : "",
     drinkEnd: candidate.drinkToYear ? `${candidate.drinkToYear}-12` : "",
     ...defaultPurchaseDetails(),
+    purchasePrice: includeVinmonopoletPrice ? suggestedPurchasePrice(candidate) : "",
   };
 }
 
@@ -682,7 +693,7 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
   };
 
   const chooseCandidate = (candidate: WineCandidate) => {
-    const next = formFromCandidate(candidate);
+    const next = formFromCandidate(candidate, identificationOrigin === "vinmonopolet");
     setSelectedCandidate(candidate);
     setForm(next);
     setCandidateBaseline(next);
@@ -970,6 +981,7 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
             onPurchaseDateChange={(purchaseDate) => { setForm((current) => ({ ...current, purchaseDate })); setPurchaseError(null); }}
             onPurchasePriceChange={(purchasePrice) => { setForm((current) => ({ ...current, purchasePrice })); setPurchaseError(null); }}
           />
+          {isVinmonopoletIdentification && selectedCandidate?.vinmonopoletPriceNok != null && <p className="vinmonopolet-price-help full-field" role="note">Dagens Vinmonopolet-pris er forhåndsutfylt som et forslag. Endre den til det du faktisk betalte.</p>}
           {selectedCandidate && <><label>Drikk fra<input type="month" value={form.drinkStart} onChange={(event) => setForm({ ...form, drinkStart: event.target.value })} /></label><label>Drikk til<input type="month" value={form.drinkEnd} onChange={(event) => setForm({ ...form, drinkEnd: event.target.value })} /></label></>}
         </div>
         <button className="primary-button save-wine-button" disabled={busy || cacheVoteBusy || cacheNeedsVerification || !form.name.trim()}>{busy ? <LoaderCircle className="spin" /> : <Check />} Legg til {form.count} {form.count === 1 ? "flaske" : "flasker"}</button>

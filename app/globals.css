@@ -549,6 +549,7 @@ select { appearance: none; padding-right: 36px; }
 .price-input input { padding-right: 42px; font-variant-numeric: tabular-nums; }
 .price-input > span { position: absolute; top: 50%; right: 13px; color: var(--muted); font-size: .82rem; font-weight: 750; transform: translateY(-50%); pointer-events: none; }
 .purchase-fields__error { margin: 11px 0 0; color: var(--danger); font-size: .8rem; font-weight: 700; line-height: 1.4; }
+.vinmonopolet-price-help { margin: -7px 4px 0; color: var(--muted); font-size: .76rem; line-height: 1.45; }
 .purchase-fields--compact { margin: 14px 0; padding: 13px; }
 
 .detail-hero { display: grid; grid-template-columns: 112px 1fr; gap: 18px; padding: 24px 20px; background: linear-gradient(145deg, #f7f1ec, #eee4de); }

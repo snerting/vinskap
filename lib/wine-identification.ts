@@ -6,9 +6,11 @@ import {
   type FoodPairing,
   type ServingStyle,
 } from "./wine-profile";
+import { MAX_PURCHASE_PRICE_ORE } from "./purchase";
 
-export const WINE_IDENTIFICATION_SCHEMA_VERSION = "wine-identification.v3";
-export const WINE_IDENTIFICATION_PROMPT_VERSION = "wine-label.prompt.v6";
+export const WINE_IDENTIFICATION_SCHEMA_VERSION = "wine-identification.v4";
+export const WINE_IDENTIFICATION_PROMPT_VERSION = "wine-label.prompt.v7";
+export const MAX_VINMONOPOLET_PRICE_NOK = MAX_PURCHASE_PRICE_ORE / 100;
 
 export type IdentificationStatus = "identified" | "ambiguous" | "insufficient_image" | "not_found";
 export type IdentificationConfidence = "high" | "medium" | "low";
@@ -49,6 +51,7 @@ export type WineCandidate = {
   wineType: string | null;
   alcoholPercent: number | null;
   bottleSizeMl: number | null;
+  vinmonopoletPriceNok: number | null;
   drinkFromYear: number | null;
   drinkToYear: number | null;
   peakPeriod: { fromYear: number | null; toYear: number | null } | null;
@@ -118,6 +121,12 @@ export const WINE_IDENTIFICATION_JSON_SCHEMA = {
           wineType: nullableString,
           alcoholPercent: nullableNumber,
           bottleSizeMl: nullableInteger,
+          vinmonopoletPriceNok: {
+            type: ["number", "null"],
+            minimum: 0.01,
+            maximum: MAX_VINMONOPOLET_PRICE_NOK,
+            multipleOf: 0.01,
+          },
           drinkFromYear: nullableInteger,
           drinkToYear: nullableInteger,
           peakPeriod: {
@@ -181,7 +190,7 @@ export const WINE_IDENTIFICATION_JSON_SCHEMA = {
         },
         required: [
           "candidateId", "producer", "name", "vintageYear", "country", "region", "appellation", "grapes",
-          "wineType", "alcoholPercent", "bottleSizeMl", "drinkFromYear", "drinkToYear", "peakPeriod",
+          "wineType", "alcoholPercent", "bottleSizeMl", "vinmonopoletPriceNok", "drinkFromYear", "drinkToYear", "peakPeriod",
           "storageAdvice", "storageTemperatureC", "servingTemperatureC",
           "foodPairings", "servingStyle", "servingAdvice", "aromas", "flavors", "tastingNote",
           "confidence", "confidenceReasons", "fieldClaims", "conflicts", "warnings",
@@ -235,6 +244,13 @@ function integerOrNull(value: unknown, minimum = 1800, maximum = 2200): number |
 
 function numberOrNull(value: unknown, minimum: number, maximum: number): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= minimum && value <= maximum ? value : null;
+}
+
+export function normalizeVinmonopoletPriceNok(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  const priceNokOre = Math.round(value * 100);
+  if (!Number.isSafeInteger(priceNokOre) || priceNokOre <= 0 || priceNokOre > MAX_PURCHASE_PRICE_ORE) return null;
+  return priceNokOre / 100;
 }
 
 function temperatureRange(value: unknown): TemperatureRange | null {
@@ -341,6 +357,7 @@ export async function normalizeWineIdentification(value: unknown): Promise<WineI
       wineType: optionalText(candidate.wineType, 60),
       alcoholPercent: numberOrNull(candidate.alcoholPercent, 0, 30),
       bottleSizeMl,
+      vinmonopoletPriceNok: normalizeVinmonopoletPriceNok(candidate.vinmonopoletPriceNok),
       drinkFromYear: integerOrNull(candidate.drinkFromYear, 1900, 2200),
       drinkToYear: integerOrNull(candidate.drinkToYear, 1900, 2200),
       peakPeriod: peak ? {
