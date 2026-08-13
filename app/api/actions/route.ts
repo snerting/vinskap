@@ -12,6 +12,7 @@ import { labelImageIdFromUrl, labelImageUrl } from "@/lib/label-image-retention"
 import { estimateDrinkWindow, normalizeBarcode, normalizeVintage, parseStringList, safeJsonList } from "@/lib/wine-logic";
 import { SERVING_STYLE_VALUES, normalizeFoodPairings, normalizeServingStyle } from "@/lib/wine-profile";
 import { candidateInternetSourceIds } from "@/lib/wine-sources";
+import { VINMONOPOLET_PRIMARY_SOURCE_ID } from "@/lib/vinmonopolet-url";
 import { ensureAppUser, getAppUser, jsonError, requireMember } from "@/lib/server-auth";
 import { isValidPurchaseDate, parsePurchasePriceOre, stableMiddayTimestamp, todayInTimeZone } from "@/lib/purchase";
 
@@ -396,9 +397,10 @@ export async function POST(request: Request) {
           FROM identification_sources WHERE run_id = ? ORDER BY rowid ASC`)
           .bind(identificationRunId)
           .all<{ sourceId: string; url: string }>();
-        sourceUrl = (candidateSources.results ?? []).find((source) =>
-          internetSourceIds.has(source.sourceId),
-        )?.url ?? null;
+        const relevantSources = (candidateSources.results ?? []).filter((source) => internetSourceIds.has(source.sourceId));
+        sourceUrl = relevantSources.find((source) => source.sourceId === VINMONOPOLET_PRIMARY_SOURCE_ID)?.url
+          ?? relevantSources[0]?.url
+          ?? null;
         dataSource = "openai_label";
       }
 

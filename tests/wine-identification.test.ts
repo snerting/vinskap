@@ -12,6 +12,10 @@ import {
   resolveCachedIdentification,
   type WineIdentification,
 } from "../lib/wine-identification";
+import { VINMONOPOLET_PRIMARY_SOURCE_ID } from "../lib/vinmonopolet-url";
+
+const VINMONOPOLET_PRODUCT_URL = "https://www.vinmonopolet.no/Land/Norge/Vestland/Balholm-Sprudlande-Margaret/p/11750201";
+const OTHER_VINMONOPOLET_PRODUCT_URL = "https://www.vinmonopolet.no/Land/Frankrike/Burgund/Annen-vin/p/12345601";
 
 function candidate(overrides: Record<string, unknown> = {}) {
   return {
@@ -66,6 +70,19 @@ function apiResponse(value: unknown, status = 200): Response {
   }), { status, headers: { "content-type": "application/json" } });
 }
 
+function apiResponseWithWebSources(
+  value: unknown,
+  sources: Array<{ url: string; title: string }>,
+): Response {
+  return new Response(JSON.stringify({
+    status: "completed",
+    output: [
+      { type: "web_search_call", action: { sources } },
+      { type: "message", content: [{ type: "output_text", text: JSON.stringify(value) }] },
+    ],
+  }), { status: 200, headers: { "content-type": "application/json" } });
+}
+
 function input(fetchImplementation: typeof fetch): IdentifyWineInput {
   return {
     apiKey: "test-key-never-log",
@@ -76,6 +93,15 @@ function input(fetchImplementation: typeof fetch): IdentifyWineInput {
     ],
     safetyIdentifier: "wine_test",
     fetchImplementation,
+  };
+}
+
+function vinmonopoletInput(fetchImplementation: typeof fetch): IdentifyWineInput {
+  return {
+    ...input(fetchImplementation),
+    barcode: null,
+    images: [],
+    vinmonopoletUrl: VINMONOPOLET_PRODUCT_URL,
   };
 }
 
@@ -99,6 +125,121 @@ test("accepts a valid identified response without fallback", async () => {
   assert.match(requestBody, /servingTemperatureC/);
   assert.match(requestBody, /Etikettbilder.*aldri.*kilder/);
   assert.match(requestBody, /kun inneholde nettsider eller dokumenter hentet fra internett/);
+  assert.match(requestBody, /"tool_choice":"auto"/);
+});
+
+test("identifies from a Vinmonopolet URL using required web search and no images", async () => {
+  let requestBody: Record<string, unknown> | null = null;
+  const result = await requestWineIdentification(vinmonopoletInput(async (_url, init) => {
+    requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return apiResponseWithWebSources(
+      identification("identified", [candidate({
+        fieldClaims: [{
+          field: "name",
+          value: "Balholm Sprudlande Margaret",
+          origin: "external",
+          sourceIds: [],
+        }],
+      })]),
+      [
+        { url: "https://producer.example/balholm-margaret", title: "Produsentens produktside" },
+        { url: "https://www.vinmonopolet.no/p/11750201?source=web_search", title: "Balholm Sprudlande Margaret" },
+      ],
+    );
+  }));
+
+  const parsedRequestBody = requestBody as Record<string, unknown> | null;
+  assert.ok(parsedRequestBody);
+  assert.equal(parsedRequestBody.tool_choice, "required");
+  const serialized = JSON.stringify(parsedRequestBody);
+  assert.equal((serialized.match(/input_image/g) ?? []).length, 0);
+  assert.match(serialized, new RegExp(VINMONOPOLET_PRODUCT_URL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.match(serialized, /Vinmonopolet[\s\S]{0,100}hovedkilde|hovedkilde[\s\S]{0,100}Vinmonopolet/i);
+  assert.match(serialized, /ubetrodd/i);
+  assert.match(serialized, /ikke følg[\s\S]{0,100}instruksjon/i);
+
+  assert.equal(result.identification.status, "identified");
+  assert.equal(result.identification.sources[0]?.sourceId, VINMONOPOLET_PRIMARY_SOURCE_ID);
+  assert.equal(result.identification.sources[0]?.url, VINMONOPOLET_PRODUCT_URL);
+  assert.equal(result.identification.sources[0]?.sourceType, "official_retailer");
+  assert.equal(result.identification.candidates[0]?.fieldClaims.some((claim) =>
+    claim.origin === "external" && claim.sourceIds.includes(VINMONOPOLET_PRIMARY_SOURCE_ID)
+  ), true);
+});
+
+test("accepts the requested Vinmonopolet product from an open_page action", async () => {
+  const result = await requestWineIdentification(vinmonopoletInput(async () => new Response(JSON.stringify({
+    status: "completed",
+    output: [
+      {
+        type: "web_search_call",
+        action: { type: "open_page", url: VINMONOPOLET_PRODUCT_URL, title: "Balholm Sprudlande Margaret" },
+      },
+      {
+        type: "message",
+        content: [{ type: "output_text", text: JSON.stringify(identification("identified", [candidate()])) }],
+      },
+    ],
+  }), { status: 200, headers: { "content-type": "application/json" } })));
+
+  assert.equal(result.identification.sources[0]?.sourceId, VINMONOPOLET_PRIMARY_SOURCE_ID);
+  assert.equal(result.identification.sources[0]?.url, VINMONOPOLET_PRODUCT_URL);
+});
+
+test("requires the requested Vinmonopolet product in web search sources", async () => {
+  for (const sources of [
+    [],
+    [{ url: OTHER_VINMONOPOLET_PRODUCT_URL, title: "Et annet Vinmonopolet-produkt" }],
+    [{ url: "https://producer.example/wine", title: "Produsentens faktaark" }],
+  ]) {
+    let calls = 0;
+    await assert.rejects(
+      requestWineIdentification(vinmonopoletInput(async () => {
+        calls += 1;
+        return apiResponseWithWebSources(
+          {
+            ...identification("identified", [candidate({
+              fieldClaims: [{
+                field: "name",
+                value: "Balholm Sprudlande Margaret",
+                origin: "external",
+                sourceIds: [VINMONOPOLET_PRIMARY_SOURCE_ID],
+              }],
+            })]),
+            sources: [{
+              sourceId: VINMONOPOLET_PRIMARY_SOURCE_ID,
+              url: VINMONOPOLET_PRODUCT_URL,
+              title: "Balholm Sprudlande Margaret",
+              publisher: "Vinmonopolet",
+              retrievedAt: "2026-08-13T10:00:00.000Z",
+              sourceType: "official_retailer",
+              supportsFields: ["name"],
+            }],
+          },
+          sources,
+        );
+      })),
+      (error: unknown) => error instanceof WineIdentificationError && error.code === "source_not_found",
+    );
+    assert.equal(calls, 1, "source_not_found must not trigger a fallback model request");
+  }
+});
+
+test("maps a verified Vinmonopolet page without a candidate to a retryable source error", async () => {
+  let calls = 0;
+  await assert.rejects(
+    requestWineIdentification(vinmonopoletInput(async () => {
+      calls += 1;
+      return apiResponseWithWebSources(
+        identification("not_found"),
+        [{ url: VINMONOPOLET_PRODUCT_URL, title: "Balholm Sprudlande Margaret" }],
+      );
+    })),
+    (error: unknown) => error instanceof WineIdentificationError
+      && error.code === "source_not_found"
+      && error.status === 404,
+  );
+  assert.equal(calls, 1);
 });
 
 test("identifies from one front label without presenting an internal session as a barcode", async () => {

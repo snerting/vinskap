@@ -13,6 +13,7 @@ import {
   ExternalLink,
   ImagePlus,
   Keyboard,
+  Link2,
   LoaderCircle,
   Minus,
   Plus,
@@ -45,6 +46,7 @@ import PurchaseFields, {
 import DrinkBottleConfirmation, { type AvailableBottle } from "./DrinkBottleConfirmation";
 
 type ScanIntent = "add" | "out";
+type IdentificationOrigin = "labels" | "vinmonopolet";
 type ScanWine = {
   vintageId: string;
   name: string;
@@ -210,10 +212,14 @@ function Modal({ onClose, children, closeDisabled = false }: { onClose: () => vo
   );
 }
 
-type ProgressStep = "barcode" | "front" | "back" | "analysis" | "confirm" | "find" | "outcome";
+type ProgressStep = "barcode" | "url" | "front" | "back" | "analysis" | "confirm" | "find" | "outcome";
 
-function ScanProgress({ active, intent }: { active: ProgressStep; intent: ScanIntent }) {
-  const steps: ReadonlyArray<readonly [ProgressStep, string]> = intent === "add" ? [
+function ScanProgress({ active, intent, origin = "labels" }: { active: ProgressStep; intent: ScanIntent; origin?: IdentificationOrigin }) {
+  const steps: ReadonlyArray<readonly [ProgressStep, string]> = intent === "add" && origin === "vinmonopolet" ? [
+    ["url", "Lenke"],
+    ["analysis", "Finn vin"],
+    ["confirm", "Sjekk"],
+  ] : intent === "add" ? [
     ["barcode", "Strekkode"],
     ["front", "Front"],
     ["back", "Bakside"],
@@ -314,9 +320,11 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const controlsRef = useRef<IScannerControls | null>(null);
   const capturedRef = useRef<CapturedImage[]>([]);
-  const [mode, setMode] = useState<"intent" | "method" | "camera" | "manual" | "lookup" | "known" | "labels" | "analysis" | "candidates" | "inventory" | "outcome" | "form" | "error">("intent");
+  const [mode, setMode] = useState<"intent" | "method" | "camera" | "manual" | "lookup" | "known" | "vinmonopolet" | "vinmonopoletError" | "labels" | "analysis" | "candidates" | "inventory" | "outcome" | "form" | "error">("intent");
   const [intent, setIntent] = useState<ScanIntent | null>(null);
   const [code, setCode] = useState("");
+  const [vinmonopoletUrl, setVinmonopoletUrl] = useState("");
+  const [identificationOrigin, setIdentificationOrigin] = useState<IdentificationOrigin>("labels");
   const [labelSessionId] = useState(() => crypto.randomUUID());
   const [message, setMessage] = useState("");
   const [known, setKnown] = useState<KnownLookup | null>(null);
@@ -372,6 +380,8 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
     stopCamera();
     setIntent(nextIntent);
     setCode("");
+    setVinmonopoletUrl("");
+    setIdentificationOrigin("labels");
     setKnown(null);
     setProductSuggestion(null);
     setProductCache(null);
@@ -391,6 +401,8 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
   const chooseLabelPhoto = () => {
     stopCamera();
     setCode("");
+    setVinmonopoletUrl("");
+    setIdentificationOrigin("labels");
     setMessage("");
     setMode("labels");
   };
@@ -404,11 +416,15 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
     setMode("outcome");
   };
 
-  const showIdentification = useCallback((nextRunId: string, next: WineIdentification) => {
+  const showIdentification = useCallback((nextRunId: string, next: WineIdentification, origin: IdentificationOrigin = "labels") => {
     setRunId(nextRunId);
     setIdentification(next);
+    setIdentificationOrigin(origin);
     setMessage("");
-    if (next.status === "insufficient_image") {
+    if (origin === "vinmonopolet" && (next.status === "not_found" || next.status === "insufficient_image" || next.candidates.length === 0)) {
+      setMessage("Vi fant ikke vinopplysninger på den angitte siden. Kontroller lenken og prøv igjen.");
+      setMode("vinmonopoletError");
+    } else if (next.status === "insufficient_image") {
       setMessage("Bildene var ikke tydelige nok. Ta dem på nytt i godt lys, og få med hele etiketten.");
       setMode("labels");
     } else if (intent === "out") {
@@ -437,7 +453,7 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
         setMode("known");
       } else if (result.kind === "identification") {
         setProductCache(null);
-        showIdentification(result.runId, result.identification);
+        showIdentification(result.runId, result.identification, "labels");
       } else {
         if (intent === "out") setCode("");
         if (result.lookup.kind === "found") {
@@ -456,6 +472,8 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
             ? "Vi fant ikke strekkoden i vinskapet. Ta bilde av etiketten, så prøver vi på nytt."
             : result.lookup.message);
         }
+        setIdentificationOrigin("labels");
+        setVinmonopoletUrl("");
         setMode("labels");
       }
     } catch (error) {
@@ -488,6 +506,48 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
   const manualSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (code.trim()) void lookup(code.trim());
+  };
+
+  const identifyVinmonopoletUrl = async (rawUrl: string) => {
+    const url = rawUrl.trim();
+    if (!url) return;
+    stopCamera();
+    setCode("");
+    setVinmonopoletUrl(url);
+    setIdentificationOrigin("vinmonopolet");
+    setIdentification(null);
+    setSelectedCandidate(null);
+    setProductSuggestion(null);
+    setProductCache(null);
+    setAnalysisSeconds(0);
+    setMessage("");
+    setBusy(true);
+    setMode("analysis");
+    try {
+      const result = await parseResponse<{
+        runId: string;
+        identification: WineIdentification;
+        vinmonopoletUrl?: string;
+        normalizedUrl?: string;
+        sourceUrl?: string;
+      }>(await fetch("/api/wine-identification", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ cellarId, vinmonopoletUrl: url }),
+      }));
+      setVinmonopoletUrl(result.vinmonopoletUrl ?? result.normalizedUrl ?? result.sourceUrl ?? url);
+      showIdentification(result.runId, result.identification, "vinmonopolet");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Vi fant ikke den angitte siden hos Vinmonopolet.");
+      setMode("vinmonopoletError");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const vinmonopoletSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    void identifyVinmonopoletUrl(vinmonopoletUrl);
   };
 
   const addKnown = async () => {
@@ -594,7 +654,7 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
           ? { ...image, uploaded: undefined }
           : image));
       }
-      showIdentification(result.runId, result.identification);
+      showIdentification(result.runId, result.identification, "labels");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Vi klarte ikke å finne vinen. Prøv igjen eller registrer manuelt.");
       setMode("labels");
@@ -612,6 +672,8 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
 
   const openManual = () => {
     const next = productSuggestion ? formFromProduct(productSuggestion) : emptyForm();
+    setVinmonopoletUrl("");
+    setIdentificationOrigin("labels");
     setSelectedCandidate(null);
     setCandidateBaseline(null);
     setForm(next);
@@ -716,7 +778,9 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
         barcode: code,
         ...form,
         dataSource: selectedCandidate ? "openai_label" : productCache?.aiGenerated ? "openai_cache" : productSuggestion?.source ?? "manual",
-        sourceUrl: source?.url ?? productSuggestion?.sourceUrl ?? null,
+        sourceUrl: identificationOrigin === "vinmonopolet" && vinmonopoletUrl
+          ? vinmonopoletUrl
+          : source?.url ?? productSuggestion?.sourceUrl ?? null,
         overviewImageId: captured.find((image) => image.labelType === "front")?.uploaded?.id,
         identificationRunId: selectedCandidate ? runId : undefined,
         identificationCandidateId: selectedCandidate?.candidateId,
@@ -757,8 +821,10 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
   }, [inventoryQuery, rankedInventory, showAllInventory, wines]);
 
   const scanIntent = intent ?? "add";
+  const isVinmonopoletIdentification = identificationOrigin === "vinmonopolet";
   const labelTypes: LabelImageType[] = intent === "out" ? ["front"] : ["front", "back"];
   const codeReadout = code ? <div className="source-note scan-code-readout"><ScanLine aria-hidden="true" /><span><small>Skannet strekkode</small><b>{code}</b></span></div> : null;
+  const vinmonopoletReadout = vinmonopoletUrl ? <div className="source-note vinmonopolet-url-readout"><Link2 aria-hidden="true" /><span><small>Vinmonopolet-lenke</small><b>{vinmonopoletUrl}</b></span></div> : null;
 
   return (
     <Modal onClose={close} closeDisabled={busy}>
@@ -776,15 +842,19 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
 
       {mode === "method" && intent && <div className="scan-choice-screen scan-method-screen">
         <button className="back-button choice-back-button" type="button" onClick={() => { setIntent(null); setMode("intent"); }}><ArrowLeft /> Tilbake</button>
-        <header><span className="eyebrow">{intent === "add" ? "Legg til flaske" : "Drikk eller fjern"}</span><h3>Hvordan vil du finne vinen?</h3><p>{intent === "add" ? "Bruk strekkoden eller etiketten på flasken." : "Vi leter bare blant flaskene som allerede er i vinskapet."}</p></header>
+        <header><span className="eyebrow">{intent === "add" ? "Legg til flaske" : "Drikk eller fjern"}</span><h3>Hvordan vil du finne vinen?</h3><p>{intent === "add" ? "Bruk strekkode, Vinmonopolet-lenke eller etikettbilder." : "Vi leter bare blant flaskene som allerede er i vinskapet."}</p></header>
         <div className="scan-method-list">
-          <button type="button" onClick={() => setMode("camera")}><span><ScanLine aria-hidden="true" /></span><b>Skann strekkoden</b><small>Hold kameraet mot koden på flasken.</small><ChevronRight aria-hidden="true" /></button>
+          <button type="button" onClick={() => { setVinmonopoletUrl(""); setIdentificationOrigin("labels"); setMode("camera"); }}><span><ScanLine aria-hidden="true" /></span><b>Skann strekkoden</b><small>Hold kameraet mot koden på flasken.</small><ChevronRight aria-hidden="true" /></button>
+          {intent === "add" && <button type="button" onClick={() => { setIdentificationOrigin("vinmonopolet"); setMessage(""); setMode("vinmonopolet"); }}><span><Link2 aria-hidden="true" /></span><b>Bruk Vinmonopolet-lenke</b><small>Lim inn lenken til produktet hos Vinmonopolet.</small><ChevronRight aria-hidden="true" /></button>}
           <button type="button" onClick={chooseLabelPhoto}><span><Camera aria-hidden="true" /></span><b>{intent === "out" ? "Ta bilde av etiketten" : "Ta etikettbilder"}</b><small>{intent === "out" ? "Passer når flasken ikke har strekkode." : "Vi leser navn, produsent og årgang."}</small><ChevronRight aria-hidden="true" /></button>
-          {intent === "out"
-            ? <button type="button" onClick={openInventory}><span><Search aria-hidden="true" /></span><b>Velg fra vinskapet</b><small>Finn flasken i listen din.</small><ChevronRight aria-hidden="true" /></button>
-            : <button type="button" onClick={openManual}><span><Keyboard aria-hidden="true" /></span><b>Registrer manuelt</b><small>Fyll inn opplysningene selv.</small><ChevronRight aria-hidden="true" /></button>}
+          {intent === "out" && <button type="button" onClick={openInventory}><span><Search aria-hidden="true" /></span><b>Velg fra vinskapet</b><small>Finn flasken i listen din.</small><ChevronRight aria-hidden="true" /></button>}
         </div>
+        {intent === "add" && <button className="text-button scan-method-fallback" type="button" onClick={openManual}><Keyboard aria-hidden="true" /> Registrer manuelt</button>}
       </div>}
+
+      {mode === "vinmonopolet" && <><ScanProgress active="url" intent="add" origin="vinmonopolet" /><form className="scan-step vinmonopolet-url-step" onSubmit={vinmonopoletSubmit}><button className="back-button" type="button" onClick={() => setMode("method")}><ArrowLeft /> Tilbake til valg</button><div className="step-icon"><Link2 aria-hidden="true" /></div><span className="eyebrow">Vinmonopolet-lenke</span><h3>Lim inn lenken til vinen</h3><p>Vi bruker produktsiden som hovedkilde og søker etter utfyllende informasjon på nettet.</p><label>Lenke til produktsiden<input type="url" inputMode="url" autoComplete="url" required value={vinmonopoletUrl} onChange={(event) => setVinmonopoletUrl(event.target.value)} placeholder="https://www.vinmonopolet.no/.../p/11750201" /><small className="vinmonopolet-url-help">Bruk en full lenke fra vinmonopolet.no.</small></label><button className="primary-button" disabled={!vinmonopoletUrl.trim()}>Finn vinen <ChevronRight /></button></form></>}
+
+      {mode === "vinmonopoletError" && <><ScanProgress active="url" intent="add" origin="vinmonopolet" /><div className="scan-step vinmonopolet-error-step"><button className="back-button" type="button" onClick={() => { setMessage(""); setMode("vinmonopolet"); }}><ArrowLeft /> Endre lenken</button><div className="step-icon step-icon--warning"><AlertTriangle aria-hidden="true" /></div><span className="eyebrow">Vinmonopolet-lenke</span><h3>Vi fant ikke den angitte siden</h3><p role="alert">{message || "Kontroller lenken og prøv igjen, eller bruk etikettbilder for å identifisere vinen."}</p>{vinmonopoletReadout}<div className="button-row vinmonopolet-error-actions"><button className="primary-button" type="button" disabled={busy || !vinmonopoletUrl} onClick={() => void identifyVinmonopoletUrl(vinmonopoletUrl)}><RotateCcw /> Prøv lenken på nytt</button><button className="secondary-button" type="button" disabled={busy} onClick={chooseLabelPhoto}><Camera /> Bruk etikettbilder</button></div></div></>}
 
       {mode === "camera" && <><ScanProgress active={scanIntent === "out" ? "find" : "barcode"} intent={scanIntent} /><div className="camera-view"><video ref={videoRef} muted playsInline aria-label="Kamerabilde for strekkodeskanning" /><button className="camera-back-button" type="button" onClick={() => { stopCamera(); setMode("method"); }}><ArrowLeft /> Bytt måte</button><div className="scan-frame"><span /><span /><span /><span /></div><div className="camera-copy"><b>Hold strekkoden innenfor rammen</b><small>{scanIntent === "out" ? "Vi finner flasken i vinskapet ditt." : "Vi finner vinen og hjelper deg å legge den til."}</small></div><button className="camera-manual" type="button" onClick={() => { stopCamera(); setMode("manual"); }}><Keyboard /> Skriv inn koden</button></div></>}
 
@@ -819,9 +889,9 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
         return <div className={`label-slot ${image ? "has-image" : ""}`} key={type}>{image ? <><img src={image.previewUrl} alt={`${labelName(type)} som skal brukes`} /><div className="label-slot__top"><span>{labelName(type)}</span><button type="button" onClick={() => removeImage(image.localId)} aria-label={`Fjern ${labelName(type).toLowerCase()}`}><Trash2 /></button></div><QualityFeedback image={image} onAccept={() => acceptWarnings(image.localId)} /><label className="retake-button" aria-label={`Ta ${labelName(type).toLowerCase()} på nytt`}><RotateCcw /> Ta på nytt<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => void captureImage(type, event.target.files?.[0])} /></label></> : <label className="capture-button" aria-label={`Ta ${labelName(type).toLowerCase()}`}><Camera /><b>{preparingType === type ? "Gjør bildet klart …" : `Ta ${labelName(type).toLowerCase()}`}</b><small>{type === "front" ? "Navn, produsent og årgang" : "Opplysninger på baksiden"}</small><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={preparingType !== null} onChange={(event) => void captureImage(type, event.target.files?.[0])} /></label>}</div>;
       })}</div><div className="extra-images">{captured.filter((image) => image.labelType === "extra").map((image, index) => <div className="extra-image" key={image.localId}><img src={image.previewUrl} alt={`Ekstra etikett ${index + 1}`} /><span>Ekstra {index + 1}</span><button type="button" onClick={() => removeImage(image.localId)} aria-label={`Fjern ekstra etikett ${index + 1}`}><Trash2 /></button><QualityFeedback image={image} onAccept={() => acceptWarnings(image.localId)} /></div>)}{captured.length < MAX_LABEL_IMAGES && <label className="add-extra" aria-label="Legg til ekstra etikett"><ImagePlus /><span><b>Legg til et ekstra bilde</b><small>Hvis noe er vanskelig å lese</small></span><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={preparingType !== null} onChange={(event) => void captureImage("extra", event.target.files?.[0])} /></label>}</div><div className="label-actions"><button className="text-button" type="button" onClick={scanIntent === "out" ? openInventory : openManual}>{scanIntent === "out" ? "Velg fra vinskapet" : "Registrer manuelt"}</button><button className="primary-button" type="button" disabled={!qualityReady || busy} onClick={() => void analyze()}><Sparkles /> {scanIntent === "out" ? "Finn flasken" : "Finn vinen"}</button></div></div></>}
 
-      {mode === "analysis" && <><ScanProgress active="analysis" intent={scanIntent} /><div className="scan-step analysis-progress" role="status" aria-live="polite"><LoaderCircle className="spin" /><span className="eyebrow">{scanIntent === "out" ? "Finner flasken" : "Finner vinen"}</span><h3>Vi leser etiketten{scanIntent === "add" ? "e" : ""}</h3><p>Dette kan ta litt tid. Vi jobber videre med bildene dine.</p><ul><li><Check /> {scanIntent === "out" ? "Bildet er klart" : "Bildene er klare"}</li><li className="analysis-progress__active"><LoaderCircle className="spin" /> {scanIntent === "out" ? "Leser etiketten og leter i vinskapet" : "Leser etikettene og finner vinopplysninger"}</li><li className="analysis-progress__activity" aria-hidden="true"><span className="analysis-progress__pulse" />Arbeider fortsatt · {analysisSeconds} {analysisSeconds === 1 ? "sekund" : "sekunder"}</li></ul></div></>}
+      {mode === "analysis" && <><ScanProgress active="analysis" intent={scanIntent} origin={identificationOrigin} /><div className="scan-step analysis-progress" role="status" aria-live="polite"><LoaderCircle className="spin" /><span className="eyebrow">{isVinmonopoletIdentification ? "Vinmonopolet-lenke" : scanIntent === "out" ? "Finner flasken" : "Finner vinen"}</span><h3>{isVinmonopoletIdentification ? "Vi finner vinopplysninger" : `Vi leser etiketten${scanIntent === "add" ? "e" : ""}`}</h3><p>{isVinmonopoletIdentification ? "Dette kan ta litt tid mens vi leser produktsiden og undersøker andre relevante kilder." : "Dette kan ta litt tid. Vi jobber videre med bildene dine."}</p><ul>{isVinmonopoletIdentification ? <><li><Check /> Vinmonopolet-lenken er klar</li><li className="analysis-progress__active"><LoaderCircle className="spin" /> Leser produktsiden og sammenligner med andre nettkilder</li></> : <><li><Check /> {scanIntent === "out" ? "Bildet er klart" : "Bildene er klare"}</li><li className="analysis-progress__active"><LoaderCircle className="spin" /> {scanIntent === "out" ? "Leser etiketten og leter i vinskapet" : "Leser etikettene og finner vinopplysninger"}</li></>}<li className="analysis-progress__activity" aria-hidden="true"><span className="analysis-progress__pulse" />Arbeider fortsatt · {analysisSeconds} {analysisSeconds === 1 ? "sekund" : "sekunder"}</li></ul></div></>}
 
-      {mode === "candidates" && identification && <><ScanProgress active="confirm" intent="add" /><div className="candidate-results"><header><span className="eyebrow">{identification.status === "ambiguous" ? "Flere forslag" : identification.candidates.length ? "Forslag" : "Ikke funnet"}</span><h3>{identification.candidates.length ? "Er dette riktig vin?" : "Vi klarte ikke å finne vinen"}</h3><p>{identification.candidates.length ? (identification.status === "ambiguous" ? "Velg det forslaget som stemmer best med flasken." : "Sjekk navn og årgang før du fortsetter.") : "Ta nye bilder eller registrer vinen manuelt."}</p></header>{identification.candidates.length > 0 && <div className="ai-generated-note" role="note"><Sparkles aria-hidden="true" /><span><b>AI-generert forslag</b><small>Opplysningene kan inneholde feil. Sammenlign dem med flasken før du velger.</small></span></div>}{(identification.warnings.length > 0 || identification.missingInformation.length > 0) && identification.candidates.length > 0 && <div className="inline-alert"><AlertTriangle /><span>Noen opplysninger mangler eller er usikre. Sjekk detaljene før du fortsetter.</span></div>}{identification.candidates.map((candidate) => <CandidateCard key={candidate.candidateId} candidate={candidate} identification={identification} onChoose={() => chooseCandidate(candidate)} />)}<div className="candidate-actions"><button className="secondary-button" type="button" onClick={() => setMode("labels")}><Camera /> Ta nye bilder</button><button className="text-button" type="button" onClick={openManual}>Registrer manuelt</button></div></div></>}
+      {mode === "candidates" && identification && <><ScanProgress active="confirm" intent="add" origin={identificationOrigin} /><div className="candidate-results"><header><span className="eyebrow">{isVinmonopoletIdentification ? "Funnet via Vinmonopolet" : identification.status === "ambiguous" ? "Flere forslag" : identification.candidates.length ? "Forslag" : "Ikke funnet"}</span><h3>{identification.candidates.length ? "Er dette riktig vin?" : "Vi klarte ikke å finne vinen"}</h3><p>{isVinmonopoletIdentification ? "Sjekk navn og årgang før du fortsetter." : identification.candidates.length ? (identification.status === "ambiguous" ? "Velg det forslaget som stemmer best med flasken." : "Sjekk navn og årgang før du fortsetter.") : "Ta nye bilder eller registrer vinen manuelt."}</p></header>{identification.candidates.length > 0 && <div className="ai-generated-note" role="note"><Sparkles aria-hidden="true" /><span><b>AI-generert forslag</b><small>{isVinmonopoletIdentification ? "Vinmonopolet er brukt som hovedkilde. Andre nettsider kan ha supplert opplysninger som mangler." : "Opplysningene kan inneholde feil. Sammenlign dem med flasken før du velger."}</small></span></div>}{(identification.warnings.length > 0 || identification.missingInformation.length > 0) && identification.candidates.length > 0 && <div className="inline-alert"><AlertTriangle /><span>Noen opplysninger mangler eller er usikre. Sjekk detaljene før du fortsetter.</span></div>}{identification.candidates.map((candidate) => <CandidateCard key={candidate.candidateId} candidate={candidate} identification={identification} onChoose={() => chooseCandidate(candidate)} />)}<div className="candidate-actions">{isVinmonopoletIdentification ? <><button className="secondary-button" type="button" onClick={chooseLabelPhoto}><Camera /> Bruk etikettbilder</button><button className="text-button" type="button" onClick={() => { setMessage(""); setMode("vinmonopolet"); }}><Link2 /> Prøv en annen lenke</button></> : <><button className="secondary-button" type="button" onClick={() => setMode("labels")}><Camera /> Ta nye bilder</button><button className="text-button" type="button" onClick={openManual}>Registrer manuelt</button></>}</div></div></>}
 
       {mode === "inventory" && <><ScanProgress active="confirm" intent="out" /><div className="inventory-match-screen">
         <header><span className="eyebrow">Sjekk før du fortsetter</span><h3>{!showAllInventory && rankedInventory.length ? "Er dette flasken?" : "Velg flasken fra vinskapet"}</h3><p>{!showAllInventory && rankedInventory.length ? "Vi fant disse mulige treffene blant flaskene dine." : "Bare flasker som er på lager vises her."}</p></header>
@@ -847,9 +917,10 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
         {outError && !showDrinkConfirmation && <p className="form-error outcome-error" role="alert"><AlertTriangle />{outError}</p>}
       </div></>}
 
-      {mode === "form" && <>{(selectedCandidate || productSuggestion || captured.length > 0) && <ScanProgress active="confirm" intent="add" />}<form className="scan-form identification-form" onSubmit={saveWine}>
+      {mode === "form" && <>{(selectedCandidate || productSuggestion || captured.length > 0) && <ScanProgress active="confirm" intent="add" origin={identificationOrigin} />}<form className="scan-form identification-form" onSubmit={saveWine}>
         <div className="identification-form__intro"><span className="eyebrow">{selectedCandidate || productSuggestion ? "Sjekk opplysningene" : "Legg til vin"}</span><h3>{selectedCandidate || productSuggestion ? "Stemmer dette?" : "Opplysninger om vinen"}</h3><p>{selectedCandidate || productSuggestion ? "Du kan endre det som ikke stemmer." : "Fyll inn det du vet. Du kan endre dette senere."}</p></div>
-        {selectedCandidate && <div className="ai-generated-note" role="note"><Sparkles aria-hidden="true" /><span><b>AI-generert forslag</b><small>Kontroller alle opplysningene mot etiketten. Tekst laget av AI vises på norsk, men kan fortsatt inneholde feil.</small></span></div>}
+        {selectedCandidate && <div className="ai-generated-note" role="note"><Sparkles aria-hidden="true" /><span><b>AI-generert forslag</b><small>{isVinmonopoletIdentification ? "Vinmonopolet er brukt som hovedkilde. Kontroller opplysningene før du legger til vinen." : "Kontroller alle opplysningene mot etiketten. Tekst laget av AI vises på norsk, men kan fortsatt inneholde feil."}</small></span></div>}
+        {isVinmonopoletIdentification && vinmonopoletReadout}
         {!selectedCandidate && productSuggestion && productCache && <div className="ai-generated-note" role="note"><Sparkles aria-hidden="true" /><span><b>{productCache.aiGenerated ? "Cachetreff utfylt med AI" : "Automatisk cachetreff"}</b><small>{productCache.aiGenerated && aiEnrichedLabels.length > 0 ? `AI fylte bare ut manglende felt: ${aiEnrichedLabels.join(", ")}. Eksisterende cachedata ble ikke endret.` : productCache.enrichmentAttempted ? "Vi søkte etter manglende opplysninger, men lot alle eksisterende cachedata stå urørt." : "Opplysningene kommer fra hurtiglageret og kan inneholde feil."}</small></span></div>}
         {!selectedCandidate && productSuggestion && productCache && <section className={`cache-verification ${cacheRemoved ? "cache-verification--removed" : ""}`} aria-label="Verifiser cachetreff">
           <div><b>Stemmer opplysningene med flasken?</b><p>Vurder selve forslaget før du eventuelt retter feltene nedenfor.</p></div>

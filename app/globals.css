@@ -819,6 +819,7 @@ select { appearance: none; padding-right: 36px; }
 .scan-method-list > button > b { align-self: end; }
 .scan-method-list > button > small { align-self: start; color: var(--muted); line-height: 1.35; }
 .scan-method-list > button > svg { width: 18px; grid-column: 3; grid-row: 1 / 3; color: var(--muted); }
+.scan-method-fallback { align-self: center; margin: -5px auto 0; }
 .camera-view { position: relative; min-height: min(78svh, 700px); overflow: hidden; background: #171217; color: white; }
 .camera-view video { position: absolute; width: 100%; height: 100%; object-fit: cover; }
 .camera-view::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to bottom, rgba(16,11,14,.5), transparent 25%, transparent 65%, rgba(16,11,14,.8)); pointer-events: none; }
@@ -846,6 +847,12 @@ select { appearance: none; padding-right: 36px; }
 .scan-step label { max-width: 430px; width: 100%; margin: 0 auto 12px; text-align: left; }
 .scan-step > .primary-button { max-width: 430px; width: 100%; margin: 0 auto; }
 .scan-step .button-row { justify-content: center; }
+.vinmonopolet-url-help { color: var(--muted); font-weight: 500; line-height: 1.4; }
+.vinmonopolet-url-readout { max-width: 430px; width: 100%; margin: 0 auto 18px; text-align: left; }
+.vinmonopolet-url-readout > span { min-width: 0; }
+.vinmonopolet-url-readout b { font-size: .78rem; line-height: 1.45; overflow-wrap: anywhere; }
+.vinmonopolet-error-actions { max-width: 430px; width: 100%; margin: 0 auto; }
+.vinmonopolet-error-actions > * { flex: 1; }
 .scan-loading > svg { width: 48px; height: 48px; margin: 0 auto 22px; color: var(--wine); }
 .scan-result, .scan-form { padding: 20px; }
 .scan-code-readout { width: 100%; margin: 14px 0 18px; }
@@ -1239,6 +1246,8 @@ select { appearance: none; padding-right: 36px; }
   .scan-intent-grid { grid-template-columns: 1fr; }
   .scan-intent-card { min-height: 150px; }
   .choice-back-button { top: 18px; left: 14px; }
+  .vinmonopolet-error-actions { align-items: stretch; flex-direction: column; }
+  .vinmonopolet-error-actions > * { width: 100%; }
   .label-capture, .candidate-results { padding: 18px 14px calc(22px + env(safe-area-inset-bottom)); }
   .inventory-match-screen, .outcome-screen { padding: 18px 14px calc(22px + env(safe-area-inset-bottom)); }
   .label-grid { grid-template-columns: 1fr; }

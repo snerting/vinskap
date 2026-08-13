@@ -15,12 +15,14 @@ import {
   normalizeWineIdentification,
 } from "@/lib/wine-identification";
 import { normalizeBarcode } from "@/lib/wine-logic";
+import { normalizeVinmonopoletProductUrl, vinmonopoletProductNumber } from "@/lib/vinmonopolet-url";
 
 export const dynamic = "force-dynamic";
 
 type Payload = {
   cellarId?: unknown;
   barcode?: unknown;
+  vinmonopoletUrl?: unknown;
   labelSessionId?: unknown;
   imageIds?: unknown;
   retainOverviewImage?: unknown;
@@ -116,46 +118,61 @@ export async function POST(request: Request) {
     const cellarId = text(body.cellarId, 80);
     await requireMember(database, user.userId, cellarId);
     const rawBarcode = text(body.barcode, 40);
+    const rawVinmonopoletUrl = text(body.vinmonopoletUrl, 1_000);
     const rawLabelSessionId = text(body.labelSessionId, 60);
+    const requestedImageIds = imageIds(body.imageIds);
     const barcode = rawBarcode ? normalizeBarcode(rawBarcode) : null;
-    if (rawBarcode && !barcode) return Response.json({ error: "Strekkoden er ugyldig." }, { status: 400 });
-    if (rawBarcode && rawLabelSessionId) {
+    const vinmonopoletUrl = rawVinmonopoletUrl ? normalizeVinmonopoletProductUrl(rawVinmonopoletUrl) : null;
+    if (rawVinmonopoletUrl && !vinmonopoletUrl) {
+      return Response.json({ error: "Legg inn en gyldig produktside fra Vinmonopolet." }, { status: 400 });
+    }
+    const urlMode = Boolean(vinmonopoletUrl);
+    if (urlMode && (rawBarcode || rawLabelSessionId || requestedImageIds.length > 0)) {
+      return Response.json({ error: "Vinmonopolet-lenke kan ikke analyseres sammen med strekkode eller etikettbilder." }, { status: 400 });
+    }
+    if (!urlMode && rawBarcode && !barcode) return Response.json({ error: "Strekkoden er ugyldig." }, { status: 400 });
+    if (!urlMode && rawBarcode && rawLabelSessionId) {
       return Response.json({ error: "Bildene kunne ikke knyttes til flasken. Start på nytt og prøv igjen." }, { status: 400 });
     }
-    const sessionKey = rawBarcode ? null : labelSessionKey(rawLabelSessionId);
-    if (!barcode && !sessionKey) {
+    const sessionKey = !urlMode && !rawBarcode ? labelSessionKey(rawLabelSessionId) : null;
+    if (!urlMode && !barcode && !sessionKey) {
       return Response.json({ error: "Vi mistet koblingen til etikettbildet. Gå tilbake og ta bildet på nytt." }, { status: 400 });
     }
-    const imageLinkKey = barcode ?? sessionKey;
-    const labelOnly = barcode === null;
+    const productNumber = vinmonopoletProductNumber(vinmonopoletUrl);
+    const imageLinkKey = urlMode ? `VINMONOPOLET:${productNumber}` : barcode ?? sessionKey!;
+    const labelOnly = !urlMode && barcode === null;
     const retainOverviewImage = body.retainOverviewImage !== false;
-    const requestedImageIds = imageIds(body.imageIds);
-    if (requestedImageIds.length < (labelOnly ? 1 : 2) || requestedImageIds.length > 4) {
-      return Response.json({
-        error: labelOnly
-          ? "Ta bilde av frontetiketten. Du kan legge til baketiketten og ekstra bilder hvis det trengs."
-          : "Legg til front- og baketikett, og maksimalt to ekstra bilder.",
-      }, { status: 400 });
+    let rows: ImageRow[] = [];
+    if (!urlMode) {
+      if (requestedImageIds.length < (labelOnly ? 1 : 2) || requestedImageIds.length > 4) {
+        return Response.json({
+          error: labelOnly
+            ? "Ta bilde av frontetiketten. Du kan legge til baketiketten og ekstra bilder hvis det trengs."
+            : "Legg til front- og baketikett, og maksimalt to ekstra bilder.",
+        }, { status: 400 });
+      }
+
+      const placeholders = requestedImageIds.map(() => "?").join(",");
+      const imageResult = await database.prepare(`SELECT id, label_type AS labelType, r2_key AS r2Key,
+        mime_type AS mimeType, sha256 FROM label_images
+        WHERE cellar_id = ? AND barcode = ? AND id IN (${placeholders})
+        ORDER BY CASE label_type WHEN 'front' THEN 0 WHEN 'back' THEN 1 ELSE 2 END, created_at ASC`)
+        .bind(cellarId, imageLinkKey, ...requestedImageIds)
+        .all<ImageRow>();
+      rows = imageResult.results ?? [];
+      if (rows.length !== requestedImageIds.length) return Response.json({ error: "Ett eller flere bilder finnes ikke i dette vinskapet." }, { status: 404 });
+      const hasFront = rows.some((image) => image.labelType === "front");
+      const hasBack = rows.some((image) => image.labelType === "back");
+      if (!hasFront || (!labelOnly && !hasBack)) {
+        return Response.json({
+          error: labelOnly ? "Et bilde av frontetiketten er nødvendig før analyse." : "Front- og baketikett er nødvendig før analyse.",
+        }, { status: 400 });
+      }
     }
 
-    const placeholders = requestedImageIds.map(() => "?").join(",");
-    const imageResult = await database.prepare(`SELECT id, label_type AS labelType, r2_key AS r2Key,
-      mime_type AS mimeType, sha256 FROM label_images
-      WHERE cellar_id = ? AND barcode = ? AND id IN (${placeholders})
-      ORDER BY CASE label_type WHEN 'front' THEN 0 WHEN 'back' THEN 1 ELSE 2 END, created_at ASC`)
-      .bind(cellarId, imageLinkKey, ...requestedImageIds)
-      .all<ImageRow>();
-    const rows = imageResult.results ?? [];
-    if (rows.length !== requestedImageIds.length) return Response.json({ error: "Ett eller flere bilder finnes ikke i dette vinskapet." }, { status: 404 });
-    const hasFront = rows.some((image) => image.labelType === "front");
-    const hasBack = rows.some((image) => image.labelType === "back");
-    if (!hasFront || (!labelOnly && !hasBack)) {
-      return Response.json({
-        error: labelOnly ? "Et bilde av frontetiketten er nødvendig før analyse." : "Front- og baketikett er nødvendig før analyse.",
-      }, { status: 400 });
-    }
-
-    const imageSetMaterial = rows.map((image) => `${image.labelType}:${image.sha256}`).sort().join("|");
+    const imageSetMaterial = vinmonopoletUrl
+      ? `vinmonopolet:${vinmonopoletUrl}`
+      : rows.map((image) => `${image.labelType}:${image.sha256}`).sort().join("|");
     const imageSetHash = await sha256Hex(new TextEncoder().encode(imageSetMaterial));
     let existing = await database.prepare(`SELECT id, status, response_json AS responseJson, model,
       fallback_model AS fallbackModel, used_fallback AS usedFallback, created_at AS createdAt
@@ -166,18 +183,24 @@ export async function POST(request: Request) {
 
     if (existing?.status === "completed" && existing.responseJson) {
       const identification = await normalizeWineIdentification(JSON.parse(existing.responseJson));
-      const cleanup = await cleanupAnalyzedImages(getLabelBucket(), rows, retainOverviewImage);
+      const cleanup = urlMode
+        ? { discardedImageIds: [], imageCleanupPending: false }
+        : await cleanupAnalyzedImages(getLabelBucket(), rows, retainOverviewImage);
       return Response.json({
         runId: existing.id,
         identification,
         cached: true,
         model: existing.model,
         usedFallback: Boolean(existing.usedFallback),
+        ...(vinmonopoletUrl ? { vinmonopoletUrl } : {}),
         ...cleanup,
       });
     }
     if (existing?.status === "pending" && recent(existing.createdAt, 120_000)) {
-      return Response.json({ error: "De samme bildene analyseres allerede. Vent litt og prøv igjen.", code: "analysis_in_progress" }, { status: 409 });
+      return Response.json({
+        error: urlMode ? "Denne lenken analyseres allerede. Vent litt og prøv igjen." : "De samme bildene analyseres allerede. Vent litt og prøv igjen.",
+        code: "analysis_in_progress",
+      }, { status: 409 });
     }
 
     if (existing) {
@@ -206,36 +229,45 @@ export async function POST(request: Request) {
           .bind(cellarId, imageLinkKey, imageSetHash, WINE_IDENTIFICATION_PROMPT_VERSION, WINE_IDENTIFICATION_SCHEMA_VERSION)
           .first<ExistingRun>();
         if (existing?.status === "completed" && existing.responseJson) {
-          const cleanup = await cleanupAnalyzedImages(getLabelBucket(), rows, retainOverviewImage);
+          const cleanup = urlMode
+            ? { discardedImageIds: [], imageCleanupPending: false }
+            : await cleanupAnalyzedImages(getLabelBucket(), rows, retainOverviewImage);
           return Response.json({
             runId: existing.id,
-            identification: JSON.parse(existing.responseJson),
+            identification: await normalizeWineIdentification(JSON.parse(existing.responseJson)),
             cached: true,
             model: existing.model,
             usedFallback: Boolean(existing.usedFallback),
+            ...(vinmonopoletUrl ? { vinmonopoletUrl } : {}),
             ...cleanup,
           });
         }
-        return Response.json({ error: "De samme bildene analyseres allerede. Vent litt og prøv igjen.", code: "analysis_in_progress" }, { status: 409 });
+        return Response.json({
+          error: urlMode ? "Denne lenken analyseres allerede. Vent litt og prøv igjen." : "De samme bildene analyseres allerede. Vent litt og prøv igjen.",
+          code: "analysis_in_progress",
+        }, { status: 409 });
       }
     }
 
-    await database.batch(rows.map((image) => database!.prepare(`UPDATE label_images SET analysis_run_id = ?
-      WHERE id = ? AND cellar_id = ? AND (analysis_run_id IS NULL OR analysis_run_id = ?)`)
-      .bind(runId, image.id, cellarId, runId)));
+    if (rows.length > 0) {
+      await database.batch(rows.map((image) => database!.prepare(`UPDATE label_images SET analysis_run_id = ?
+        WHERE id = ? AND cellar_id = ? AND (analysis_run_id IS NULL OR analysis_run_id = ?)`)
+        .bind(runId, image.id, cellarId, runId)));
+    }
 
-    const bucket = getLabelBucket();
-    const openAIImages: LabelImageInput[] = await Promise.all(rows.map(async (image) => {
+    const bucket = urlMode ? null : getLabelBucket();
+    const openAIImages: LabelImageInput[] = bucket ? await Promise.all(rows.map(async (image) => {
       const object = await bucket.get(image.r2Key);
       if (!object) throw new Error("missing_r2_object");
       return { bytes: await object.arrayBuffer(), mimeType: image.mimeType, labelType: image.labelType };
-    }));
+    })) : [];
     const safetyIdentifier = `wine_${(await sha256Hex(new TextEncoder().encode(`${user.userId}:${cellarId}`))).slice(0, 24)}`;
     const result = await requestWineIdentification({
       apiKey: process.env.OPENAI_API_KEY ?? "",
       model: process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL,
       fallbackModel: process.env.OPENAI_FALLBACK_MODEL || DEFAULT_OPENAI_FALLBACK_MODEL,
       barcode,
+      vinmonopoletUrl,
       knownContext: barcode ? await knownContext(database, cellarId, barcode) : null,
       images: openAIImages,
       safetyIdentifier,
@@ -260,13 +292,16 @@ export async function POST(request: Request) {
         .bind(crypto.randomUUID(), runId, source.sourceId, source.url, source.title, source.publisher, source.retrievedAt, source.sourceType, JSON.stringify(source.supportsFields)));
     });
     await database.batch(statements);
-    const cleanup = await cleanupAnalyzedImages(bucket, rows, retainOverviewImage);
+    const cleanup = bucket
+      ? await cleanupAnalyzedImages(bucket, rows, retainOverviewImage)
+      : { discardedImageIds: [], imageCleanupPending: false };
     return Response.json({
       runId,
       identification: result.identification,
       cached: false,
       model: result.model,
       usedFallback: result.usedFallback,
+      ...(vinmonopoletUrl ? { vinmonopoletUrl } : {}),
       ...cleanup,
     });
   } catch (error) {
