@@ -551,6 +551,45 @@ select { appearance: none; padding-right: 36px; }
 .purchase-fields__error { margin: 11px 0 0; color: var(--danger); font-size: .8rem; font-weight: 700; line-height: 1.4; }
 .vinmonopolet-price-help { margin: -7px 4px 0; color: var(--muted); font-size: .76rem; line-height: 1.45; }
 .purchase-fields--compact { margin: 14px 0; padding: 13px; }
+.registration-tag-picker { display: grid; min-width: 0; gap: 11px; margin: 4px 0; padding: 15px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); }
+.registration-tag-picker__heading { display: grid; min-width: 0; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.registration-tag-picker__heading > span { display: grid; width: 36px; height: 36px; place-items: center; border-radius: 11px; background: var(--wine-soft); color: var(--wine); }
+.registration-tag-picker__heading > span svg { width: 18px; }
+.registration-tag-picker__heading > div { display: grid; min-width: 0; gap: 2px; }
+.registration-tag-picker__heading b { font-size: .84rem; }
+.registration-tag-picker__heading small { color: var(--muted); font-size: .68rem; font-weight: 600; line-height: 1.35; }
+.registration-tag-picker__heading > strong { padding: 5px 8px; border-radius: 12px; background: var(--surface); color: var(--wine); font-size: .68rem; white-space: nowrap; }
+.registration-tag-picker__help { margin: -2px 0 0; color: var(--muted); font-size: .72rem; line-height: 1.45; }
+.registration-tag-picker__selected { display: flex; min-width: 0; flex-wrap: wrap; gap: 6px; }
+.registration-tag-picker__selected > span,
+.registration-tag-picker__selected > button { display: inline-flex; min-width: 0; min-height: 32px; max-width: 100%; align-items: center; gap: 6px; padding: 5px 9px; border: 0; border-radius: 17px; background: var(--wine-soft); color: var(--wine); font-size: .72rem; font-weight: 760; }
+.registration-tag-picker__selected > span { background: var(--surface-2); color: var(--muted); }
+.registration-tag-picker__selected > span small { font-size: .61rem; font-weight: 650; }
+.registration-tag-picker__selected > button svg { width: 14px; flex: 0 0 auto; }
+.registration-tag-picker__selected .tag-dot { flex: 0 0 auto; }
+.registration-tag-picker__search { display: grid; min-width: 0; gap: 6px; font-size: .74rem; }
+.registration-tag-picker__search .search-field { min-width: 0; margin: 0; }
+.registration-tag-picker__search input { min-width: 0; }
+.registration-tag-picker__list { display: grid; max-height: 224px; align-content: start; overflow-y: auto; gap: 6px; margin: 0; padding: 0 5px 0 0; overscroll-behavior: contain; scrollbar-width: thin; list-style: none; }
+.registration-tag-picker__list button { display: grid; width: 100%; min-height: 50px; grid-template-columns: 10px minmax(0, 1fr) 26px; align-items: center; gap: 10px; padding: 7px 9px 7px 11px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); color: var(--text); text-align: left; }
+.registration-tag-picker__list button.selected { border-color: #b68497; background: var(--wine-soft); }
+.registration-tag-picker__list button:disabled { cursor: default; opacity: 1; }
+.registration-tag-picker__list button > span:nth-child(2) { display: grid; min-width: 0; gap: 2px; }
+.registration-tag-picker__list button b,
+.registration-tag-picker__list button small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.registration-tag-picker__list button b { font-size: .76rem; }
+.registration-tag-picker__list button small { color: var(--muted); font-size: .66rem; font-weight: 550; }
+.registration-tag-picker__check { display: grid; width: 26px; height: 26px; place-items: center; border-radius: 9px; color: var(--wine); }
+.registration-tag-picker__check svg { width: 16px; }
+.registration-tag-picker__create { display: grid; width: 100%; min-height: 52px; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 9px; padding: 7px 10px; border: 1px dashed #b98298; border-radius: 13px; background: var(--wine-soft); color: var(--wine); text-align: left; }
+.registration-tag-picker__create > span { display: grid; min-width: 0; gap: 2px; }
+.registration-tag-picker__create b,
+.registration-tag-picker__create small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.registration-tag-picker__create b { font-size: .75rem; }
+.registration-tag-picker__create small { color: var(--muted); font-size: .65rem; font-weight: 550; }
+.registration-tag-picker__create > svg { width: 17px; }
+.registration-tag-picker__empty { margin: 0; padding: 12px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); font-size: .72rem; line-height: 1.4; text-align: center; }
+.registration-tag-picker__error { margin: 0; }
 
 .detail-hero { display: grid; grid-template-columns: 112px 1fr; gap: 18px; padding: 24px 20px; background: linear-gradient(145deg, #f7f1ec, #eee4de); }
 .detail-hero > div { display: flex; min-width: 0; flex-direction: column; align-items: start; }

@@ -47,3 +47,36 @@ test("prefills the editable purchase price from a Vinmonopolet candidate", async
   assert.match(formSource, /onPurchasePriceChange=\{\(purchasePrice\)\s*=>\s*\{\s*setForm/);
   assert.match(formSource, /Endre den til det du faktisk betalte/);
 });
+
+test("offers merkelapper beside purchase details and saves them with the wine", async () => {
+  const source = await readFile(new URL("../app/WineScanDialog.tsx", import.meta.url), "utf8");
+  const appSource = await readFile(new URL("../app/VinskapetApp.tsx", import.meta.url), "utf8");
+  const pickerStart = source.indexOf("function RegistrationTagPicker");
+  const pickerEnd = source.indexOf("export default function WineScanDialog", pickerStart);
+  const pickerSource = source.slice(pickerStart, pickerEnd);
+  const saveStart = source.indexOf("const saveWine");
+  const saveEnd = source.indexOf("const front", saveStart);
+  const saveSource = source.slice(saveStart, saveEnd);
+  const knownStart = source.indexOf("const addKnown");
+  const knownEnd = source.indexOf("const captureImage", knownStart);
+  const knownSource = source.slice(knownStart, knownEnd);
+  const formStart = source.indexOf('{mode === "form"');
+  const formEnd = source.indexOf("</form>", formStart);
+  const formSource = source.slice(formStart, formEnd);
+
+  assert.notEqual(pickerStart, -1, "expected a registration tag picker");
+  assert.match(pickerSource, /Søk eller opprett merkelapp/);
+  assert.match(pickerSource, /aria-pressed=\{selected\}/);
+  assert.match(pickerSource, /Opprett «\{query\.trim\(\)\}»/);
+
+  assert.notEqual(formStart, -1, "expected the editable wine form");
+  assert.match(formSource, /<PurchaseFields/);
+  assert.match(formSource, /<RegistrationTagPicker/);
+  assert.ok(formSource.indexOf("<RegistrationTagPicker") > formSource.indexOf("<PurchaseFields"));
+
+  assert.match(saveSource, /tagIds:\s*selectedTagIds/);
+  assert.match(saveSource, /newTagNames/);
+  assert.match(knownSource, /tagIds:\s*selectedTagIds/);
+  assert.match(knownSource, /newTagNames/);
+  assert.match(appSource, /<WineScanDialog[\s\S]*tags=\{data\.tags\}/);
+});

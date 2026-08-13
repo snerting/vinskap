@@ -22,13 +22,14 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Tags,
   ThumbsDown,
   ThumbsUp,
   Trash2,
   Wine as WineIcon,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   MAX_LABEL_IMAGES,
   prepareLabelImage,
@@ -38,6 +39,7 @@ import {
 import type { WineCandidate, WineIdentification } from "@/lib/wine-identification";
 import { FOOD_PAIRING_OPTIONS, SERVING_STYLE_COPY } from "@/lib/wine-profile";
 import { rankInventoryWineMatches } from "@/lib/inventory-wine-match";
+import { normalizeTagQuery, orderTagsForPicker, tagNamesMatch } from "@/lib/tag-management";
 import PurchaseFields, {
   defaultPurchaseDetails,
   purchaseDetailsError,
@@ -47,6 +49,7 @@ import DrinkBottleConfirmation, { type AvailableBottle } from "./DrinkBottleConf
 
 type ScanIntent = "add" | "out";
 type IdentificationOrigin = "labels" | "vinmonopolet";
+type ScanTag = { id: string; name: string; color: string; wineCount: number };
 type ScanWine = {
   vintageId: string;
   name: string;
@@ -57,6 +60,7 @@ type ScanWine = {
   region: string | null;
   imageUrl: string | null;
   availableCount: number;
+  tagIds: string[];
   availableBottles: AvailableBottle[];
 };
 type KnownLookup = {
@@ -154,12 +158,15 @@ type WineForm = PurchaseDetails & {
 type Props = {
   cellarId: string;
   wines: ScanWine[];
+  tags: ScanTag[];
   action: <T>(payload: Record<string, unknown>) => Promise<T>;
   refresh: (quiet?: boolean) => Promise<void>;
   onClose: () => void;
   onOpenWine: (vintageId: string) => void;
   onDrink: (vintageId: string, bottleId: string) => void | Promise<void>;
 };
+
+const MAX_REGISTRATION_TAGS = 12;
 
 const wineTypeCopy: Record<string, string> = {
   red: "Rødvin",
@@ -327,7 +334,115 @@ function labelName(type: LabelImageType): string {
   return type === "front" ? "Frontetikett" : type === "back" ? "Baketikett" : "Ekstra etikett";
 }
 
-export default function WineScanDialog({ cellarId, wines, action, refresh, onClose, onOpenWine, onDrink }: Props) {
+function RegistrationTagPicker({
+  tags,
+  existingTagIds = [],
+  selectedTagIds,
+  newTagNames,
+  onSelectedTagIdsChange,
+  onNewTagNamesChange,
+}: {
+  tags: ScanTag[];
+  existingTagIds?: string[];
+  selectedTagIds: string[];
+  newTagNames: string[];
+  onSelectedTagIdsChange: (tagIds: string[]) => void;
+  onNewTagNamesChange: (tagNames: string[]) => void;
+}) {
+  const headingId = useId();
+  const inputId = useId();
+  const [query, setQuery] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const existingIds = new Set(existingTagIds);
+  const selectedIds = new Set(selectedTagIds);
+  const allSelectedIds = [...new Set([...existingTagIds, ...selectedTagIds])];
+  const normalizedQuery = normalizeTagQuery(query);
+  const orderedTags = orderTagsForPicker(tags, allSelectedIds);
+  const matchingTags = orderedTags.filter((tag) => (
+    !normalizedQuery || normalizeTagQuery(tag.name).includes(normalizedQuery)
+  ));
+  const exactExistingTag = normalizedQuery ? tags.find((tag) => tagNamesMatch(tag.name, query)) : undefined;
+  const exactNewName = normalizedQuery ? newTagNames.find((name) => tagNamesMatch(name, query)) : undefined;
+  const selectedTags = orderTagsForPicker(
+    tags.filter((tag) => allSelectedIds.includes(tag.id)),
+    allSelectedIds,
+  );
+  const additionsCount = selectedTagIds.length + newTagNames.length;
+  const selectedCount = selectedTags.length + newTagNames.length;
+
+  const canAddAnother = () => {
+    if (additionsCount < MAX_REGISTRATION_TAGS) return true;
+    setError(`Du kan legge til opptil ${MAX_REGISTRATION_TAGS} merkelapper om gangen.`);
+    return false;
+  };
+
+  const chooseExistingTag = (tag: ScanTag) => {
+    if (existingIds.has(tag.id)) return;
+    setError(null);
+    if (selectedIds.has(tag.id)) {
+      onSelectedTagIdsChange(selectedTagIds.filter((tagId) => tagId !== tag.id));
+      return;
+    }
+    if (canAddAnother()) onSelectedTagIdsChange([...selectedTagIds, tag.id]);
+  };
+
+  const addQuery = () => {
+    const name = query.trim();
+    if (!name) return;
+    setError(null);
+    if (exactExistingTag) {
+      if (!existingIds.has(exactExistingTag.id) && !selectedIds.has(exactExistingTag.id) && canAddAnother()) {
+        onSelectedTagIdsChange([...selectedTagIds, exactExistingTag.id]);
+      }
+      setQuery("");
+      return;
+    }
+    if (exactNewName) {
+      setQuery("");
+      return;
+    }
+    if (!canAddAnother()) return;
+    onNewTagNamesChange([...newTagNames, name]);
+    setQuery("");
+  };
+
+  return (
+    <section className="registration-tag-picker full-field" aria-labelledby={headingId}>
+      <div className="registration-tag-picker__heading">
+        <span><Tags aria-hidden="true" /></span>
+        <div><b id={headingId}>Merkelapper</b><small>Valgfritt · organiser vinen med det samme</small></div>
+        <strong>{selectedCount} valgt</strong>
+      </div>
+      <p className="registration-tag-picker__help">Merkelappene lagres på vinen og gjelder alle flasker med samme årgang.</p>
+      {selectedCount > 0 && <div className="registration-tag-picker__selected" aria-label="Valgte merkelapper">
+        {selectedTags.map((tag) => existingIds.has(tag.id)
+          ? <span key={tag.id}><span className={`tag-dot tag-dot--${tag.color}`} aria-hidden="true" />{tag.name}<small>allerede lagt til</small></span>
+          : <button type="button" key={tag.id} onClick={() => chooseExistingTag(tag)} aria-label={`Fjern merkelappen ${tag.name}`}><span className={`tag-dot tag-dot--${tag.color}`} aria-hidden="true" />{tag.name}<X aria-hidden="true" /></button>)}
+        {newTagNames.map((name) => <button type="button" key={normalizeTagQuery(name)} onClick={() => onNewTagNamesChange(newTagNames.filter((candidate) => !tagNamesMatch(candidate, name)))} aria-label={`Fjern den nye merkelappen ${name}`}><span className="tag-dot tag-dot--burgundy" aria-hidden="true" />{name}<X aria-hidden="true" /></button>)}
+      </div>}
+      <label className="registration-tag-picker__search" htmlFor={inputId}>
+        <span>Søk eller opprett merkelapp</span>
+        <span className="search-field"><Search aria-hidden="true" /><input id={inputId} type="search" value={query} maxLength={60} placeholder="For eksempel Kjøp igjen" onChange={(event) => { setQuery(event.target.value); setError(null); }} onKeyDown={(event) => {
+          if (event.key === "Enter") { event.preventDefault(); addQuery(); }
+          if (event.key === "Escape" && query) { event.preventDefault(); setQuery(""); setError(null); }
+        }} /></span>
+      </label>
+      {matchingTags.length > 0 && <ul className="registration-tag-picker__list" aria-label="Tilgjengelige merkelapper">
+        {matchingTags.map((tag) => {
+          const alreadyAssigned = existingIds.has(tag.id);
+          const selected = alreadyAssigned || selectedIds.has(tag.id);
+          return <li key={tag.id}><button type="button" className={selected ? "selected" : ""} aria-pressed={selected} disabled={alreadyAssigned} onClick={() => chooseExistingTag(tag)}><span className={`tag-dot tag-dot--${tag.color}`} aria-hidden="true" /><span><b>{tag.name}</b><small>{alreadyAssigned ? "Allerede på vinen" : selected ? "Valgt" : `${tag.wineCount} ${tag.wineCount === 1 ? "vin" : "viner"}`}</small></span><span className="registration-tag-picker__check">{selected && <Check aria-hidden="true" />}</span></button></li>;
+        })}
+      </ul>}
+      {normalizedQuery && !exactExistingTag && !exactNewName && <button className="registration-tag-picker__create" type="button" onClick={addQuery}><Plus aria-hidden="true" /><span><b>Opprett «{query.trim()}»</b><small>Merkelappen opprettes når vinen lagres</small></span><ChevronRight aria-hidden="true" /></button>}
+      {!matchingTags.length && !normalizedQuery && !tags.length && <p className="registration-tag-picker__empty">Ingen merkelapper ennå. Skriv et navn for å opprette den første.</p>}
+      {!matchingTags.length && normalizedQuery && (exactNewName || exactExistingTag) && <p className="registration-tag-picker__empty">Merkelappen er allerede valgt.</p>}
+      {error && <p className="form-error registration-tag-picker__error" role="alert"><AlertTriangle aria-hidden="true" />{error}</p>}
+    </section>
+  );
+}
+
+export default function WineScanDialog({ cellarId, wines, tags, action, refresh, onClose, onOpenWine, onDrink }: Props) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const controlsRef = useRef<IScannerControls | null>(null);
   const capturedRef = useRef<CapturedImage[]>([]);
@@ -354,6 +469,8 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
   const [candidateBaseline, setCandidateBaseline] = useState<WineForm | null>(null);
   const [knownPurchase, setKnownPurchase] = useState<PurchaseDetails>(defaultPurchaseDetails);
   const [purchaseError, setPurchaseError] = useState<string | null>(null);
+  const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
+  const [newTagNames, setNewTagNames] = useState<string[]>([]);
   const [selectedOutWine, setSelectedOutWine] = useState<ScanWine | null>(null);
   const [inventoryQuery, setInventoryQuery] = useState("");
   const [showAllInventory, setShowAllInventory] = useState(false);
@@ -399,6 +516,8 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
     setCacheVoteMessage("");
     setCacheRemoved(false);
     setIdentification(null);
+    setSelectedTagIds([]);
+    setNewTagNames([]);
     setSelectedOutWine(null);
     setInventoryQuery("");
     setShowAllInventory(false);
@@ -474,6 +593,8 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
       if (result.kind === "known") {
         setProductCache(null);
         setKnown(result);
+        setSelectedTagIds([]);
+        setNewTagNames([]);
         const firstVintage = intent === "out"
           ? result.vintages.find((vintage) => vintage.availableCount > 0)
           : result.vintages[0];
@@ -592,7 +713,15 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
     }
     setBusy(true);
     try {
-      await action({ action: "addWine", ...known.product, vintage: selected.vintage, count: 1, ...knownPurchase });
+      await action({
+        action: "addWine",
+        ...known.product,
+        vintage: selected.vintage,
+        count: 1,
+        ...knownPurchase,
+        tagIds: selectedTagIds,
+        newTagNames,
+      });
       await refresh(true);
       close();
     } finally { setBusy(false); }
@@ -816,6 +945,8 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
         identificationRunId: selectedCandidate ? runId : undefined,
         identificationCandidateId: selectedCandidate?.candidateId,
         candidateEdited: candidateBaseline ? identificationFields(form) !== identificationFields(candidateBaseline) : false,
+        tagIds: selectedTagIds,
+        newTagNames,
       });
       await refresh(true);
       close();
@@ -901,7 +1032,7 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
         {codeReadout}
         <fieldset className="vintage-picker"><legend>Velg riktig årgang</legend>{known.vintages.map((vintage) => {
           const unavailable = scanIntent === "out" && vintage.availableCount < 1;
-          return <label key={vintage.vintageId} className={`${selectedVintage === vintage.vintageId ? "selected" : ""} ${unavailable ? "disabled" : ""}`} aria-label={`Velg årgang ${vintage.vintage}`}><input type="radio" name="known-vintage" checked={selectedVintage === vintage.vintageId} disabled={unavailable} onChange={() => setSelectedVintage(vintage.vintageId)} /><span><b>{vintage.vintage}</b><small>{vintage.availableCount} på lager · {vintage.drinkEnd ? `drikk innen ${vintage.drinkEnd.slice(0, 4)}` : "ukjent drikkeperiode"}</small></span></label>;
+          return <label key={vintage.vintageId} className={`${selectedVintage === vintage.vintageId ? "selected" : ""} ${unavailable ? "disabled" : ""}`} aria-label={`Velg årgang ${vintage.vintage}`}><input type="radio" name="known-vintage" checked={selectedVintage === vintage.vintageId} disabled={unavailable} onChange={() => { setSelectedVintage(vintage.vintageId); setSelectedTagIds([]); setNewTagNames([]); }} /><span><b>{vintage.vintage}</b><small>{vintage.availableCount} på lager · {vintage.drinkEnd ? `drikk innen ${vintage.drinkEnd.slice(0, 4)}` : "ukjent drikkeperiode"}</small></span></label>;
         })}</fieldset>
         {scanIntent === "add" ? <>
           <PurchaseFields
@@ -910,6 +1041,14 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
             error={purchaseError}
             onPurchaseDateChange={(purchaseDate) => { setKnownPurchase((current) => ({ ...current, purchaseDate })); setPurchaseError(null); }}
             onPurchasePriceChange={(purchasePrice) => { setKnownPurchase((current) => ({ ...current, purchasePrice })); setPurchaseError(null); }}
+          />
+          <RegistrationTagPicker
+            tags={tags}
+            existingTagIds={selectedKnownWine?.tagIds ?? []}
+            selectedTagIds={selectedTagIds}
+            newTagNames={newTagNames}
+            onSelectedTagIdsChange={setSelectedTagIds}
+            onNewTagNamesChange={setNewTagNames}
           />
           <div className="known-actions known-actions--single"><button className="primary-button" type="button" disabled={busy || !selectedKnown} onClick={() => void addKnown()}><Plus /> Legg til flaske</button><button className="text-button" type="button" disabled={!selectedKnownWine} onClick={() => selectedKnown && onOpenWine(selectedKnown.vintageId)}>Se detaljer</button></div>
         </> : <div className="known-actions known-actions--single"><button className="primary-button" type="button" disabled={!selectedKnownWine || !selectedKnown?.availableCount} onClick={() => selectedKnownWine && chooseOutWine(selectedKnownWine)}><ChevronRight /> Fortsett med denne flasken</button><button className="text-button" type="button" disabled={!selectedKnownWine} onClick={() => selectedKnown && onOpenWine(selectedKnown.vintageId)}>Se detaljer</button></div>}
@@ -982,6 +1121,13 @@ export default function WineScanDialog({ cellarId, wines, action, refresh, onClo
             onPurchasePriceChange={(purchasePrice) => { setForm((current) => ({ ...current, purchasePrice })); setPurchaseError(null); }}
           />
           {isVinmonopoletIdentification && selectedCandidate?.vinmonopoletPriceNok != null && <p className="vinmonopolet-price-help full-field" role="note">Dagens Vinmonopolet-pris er forhåndsutfylt som et forslag. Endre den til det du faktisk betalte.</p>}
+          <RegistrationTagPicker
+            tags={tags}
+            selectedTagIds={selectedTagIds}
+            newTagNames={newTagNames}
+            onSelectedTagIdsChange={setSelectedTagIds}
+            onNewTagNamesChange={setNewTagNames}
+          />
           {selectedCandidate && <><label>Drikk fra<input type="month" value={form.drinkStart} onChange={(event) => setForm({ ...form, drinkStart: event.target.value })} /></label><label>Drikk til<input type="month" value={form.drinkEnd} onChange={(event) => setForm({ ...form, drinkEnd: event.target.value })} /></label></>}
         </div>
         <button className="primary-button save-wine-button" disabled={busy || cacheVoteBusy || cacheNeedsVerification || !form.name.trim()}>{busy ? <LoaderCircle className="spin" /> : <Check />} Legg til {form.count} {form.count === 1 ? "flaske" : "flasker"}</button>

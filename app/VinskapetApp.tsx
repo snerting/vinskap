@@ -914,6 +914,7 @@ export default function VinskapetApp() {
         <WineScanDialog
           cellarId={data.cellar.id}
           wines={data.wines}
+          tags={data.tags}
           action={action}
           refresh={load}
           onClose={() => setScannerOpen(false)}

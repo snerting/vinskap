@@ -15,6 +15,7 @@ import { candidateInternetSourceIds } from "@/lib/wine-sources";
 import { VINMONOPOLET_PRIMARY_SOURCE_ID } from "@/lib/vinmonopolet-url";
 import { ensureAppUser, getAppUser, jsonError, requireMember } from "@/lib/server-auth";
 import { isValidPurchaseDate, parsePurchasePriceOre, stableMiddayTimestamp, todayInTimeZone } from "@/lib/purchase";
+import { normalizeTagQuery } from "@/lib/tag-management";
 
 export const dynamic = "force-dynamic";
 
@@ -93,6 +94,12 @@ type ExistingVintageRow = {
   aiManualFieldsJson: string;
 };
 
+type RegistrationTagAssignment = {
+  id: string;
+  name: string;
+  create: boolean;
+};
+
 function fail(message: string, status = 400): never {
   const error = new Error(message);
   Object.assign(error, { status });
@@ -156,6 +163,55 @@ function optionalHttpUrl(value: unknown): string | null {
 
 function normalizedStringList(value: unknown, maximumLength = 100): string[] {
   return [...new Set(parseStringList(value).map((item) => text(item, maximumLength)).filter(Boolean))];
+}
+
+function registrationTagValues(value: unknown, maximumLength: number, label: string): string[] {
+  if (value == null) return [];
+  if (!Array.isArray(value)) fail(`${label} har ugyldig format.`);
+  return value.map((item) => text(item, maximumLength)).filter(Boolean);
+}
+
+async function resolveRegistrationTagAssignments(
+  database: D1Database,
+  cellarId: string,
+  tagIdsValue: unknown,
+  tagNamesValue: unknown,
+): Promise<RegistrationTagAssignment[]> {
+  const tagIds = [...new Set(registrationTagValues(tagIdsValue, 80, "Merkelappene"))];
+  const seenNames = new Set<string>();
+  const tagNames = registrationTagValues(tagNamesValue, 60, "Nye merkelapper").filter((name) => {
+    const normalized = normalizeTagQuery(name);
+    if (!normalized || seenNames.has(normalized)) return false;
+    seenNames.add(normalized);
+    return true;
+  });
+  if (tagIds.length + tagNames.length > 12) fail("Du kan legge til opptil 12 merkelapper om gangen.");
+
+  const selectedTags = await Promise.all(tagIds.map((tagId) => database
+    .prepare("SELECT id, name FROM tags WHERE id = ? AND cellar_id = ? LIMIT 1")
+    .bind(tagId, cellarId)
+    .first<{ id: string; name: string }>()));
+  if (selectedTags.some((tag) => !tag)) {
+    fail("En valgt merkelapp finnes ikke lenger i dette vinskapet. Oppdater siden og prøv igjen.", 409);
+  }
+
+  const assignments = new Map<string, RegistrationTagAssignment>();
+  selectedTags.forEach((tag) => {
+    if (tag) assignments.set(tag.id, { ...tag, create: false });
+  });
+  const matchingTags = await Promise.all(tagNames.map((name) => database
+    .prepare("SELECT id, name FROM tags WHERE cellar_id = ? AND name = ? COLLATE NOCASE LIMIT 1")
+    .bind(cellarId, name)
+    .first<{ id: string; name: string }>()));
+  tagNames.forEach((name, index) => {
+    const existing = matchingTags[index];
+    if (existing) assignments.set(existing.id, { ...existing, create: false });
+    else {
+      const id = crypto.randomUUID();
+      assignments.set(id, { id, name, create: true });
+    }
+  });
+  return [...assignments.values()];
 }
 
 function nullableTemperature(value: unknown, label: string): number | null {
@@ -375,6 +431,12 @@ export async function POST(request: Request) {
       if (purchasePriceOre === null) {
         fail("Pris må være et positivt beløp med maks 5 siffer og 2 desimaler.");
       }
+      const tagAssignments = await resolveRegistrationTagAssignments(
+        database,
+        cellarId,
+        body.tagIds,
+        body.newTagNames,
+      );
       const identificationRunId = text(body.identificationRunId, 80);
       const identificationCandidateId = text(body.identificationCandidateId, 80);
       let identificationCandidate: Record<string, unknown> | null = null;
@@ -666,16 +728,32 @@ export async function POST(request: Request) {
           .run();
       }
 
-      const bottleStatements: D1PreparedStatement[] = [];
+      const persistenceStatements: D1PreparedStatement[] = [];
+      tagAssignments.forEach((tag) => {
+        if (tag.create) {
+          persistenceStatements.push(
+            database.prepare("INSERT OR IGNORE INTO tags (id, cellar_id, name, color) VALUES (?, ?, ?, 'burgundy')")
+              .bind(tag.id, cellarId, tag.name),
+            database.prepare(`INSERT OR IGNORE INTO wine_tags (vintage_id, tag_id)
+              SELECT ?, id FROM tags WHERE cellar_id = ? AND name = ? COLLATE NOCASE LIMIT 1`)
+              .bind(wineVintage.id, cellarId, tag.name),
+          );
+        } else {
+          persistenceStatements.push(
+            database.prepare("INSERT OR IGNORE INTO wine_tags (vintage_id, tag_id) VALUES (?, ?)")
+              .bind(wineVintage.id, tag.id),
+          );
+        }
+      });
       for (let index = 0; index < count; index += 1) {
-        bottleStatements.push(
+        persistenceStatements.push(
           database.prepare(`INSERT INTO bottles
             (id, cellar_id, vintage_id, added_by, purchase_date, price_nok_ore)
             VALUES (?, ?, ?, ?, ?, ?)`)
             .bind(crypto.randomUUID(), cellarId, wineVintage.id, user.userId, purchaseDate, purchasePriceOre),
         );
       }
-      await database.batch(bottleStatements);
+      await database.batch(persistenceStatements);
       if (identificationCandidate && identificationRunId && identificationCandidateId) {
         await database.prepare(`INSERT INTO identification_confirmations
           (id, run_id, candidate_id, cellar_id, confirmed_by, product_id, vintage_id, confirmed_payload_json, was_edited)
