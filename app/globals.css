@@ -1097,6 +1097,13 @@ select { appearance: none; padding-right: 36px; }
 .label-capture header p, .candidate-results header p { margin: 0; color: var(--muted); }
 .inline-alert { display: flex; align-items: flex-start; gap: 10px; margin: 13px 0; padding: 12px 14px; border: 1px solid #e2c284; border-radius: 13px; background: #fff8e8; color: #785516; font-size: .84rem; }
 .inline-alert svg { width: 18px; min-width: 18px; }
+.barcode-vinmonopolet-option { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 0 0 16px; padding: 14px; border: 1px solid #cbb9d9; border-radius: 15px; background: #f8f3fb; }
+.barcode-vinmonopolet-option > div { display: flex; min-width: 0; align-items: flex-start; gap: 10px; }
+.barcode-vinmonopolet-option > div > svg { width: 20px; min-width: 20px; color: var(--wine); }
+.barcode-vinmonopolet-option span { display: grid; min-width: 0; gap: 3px; }
+.barcode-vinmonopolet-option small { color: var(--muted); line-height: 1.4; }
+.barcode-vinmonopolet-option strong { color: var(--ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.barcode-vinmonopolet-option > button { flex: 0 0 auto; }
 .ai-generated-note { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 14px; padding: 12px 14px; border: 1px solid #cbb9d9; border-radius: 13px; background: #f8f3fb; color: #5f3c70; }
 .ai-generated-note > svg { width: 18px; min-width: 18px; }
 .ai-generated-note span { display: grid; gap: 2px; }
@@ -1225,6 +1232,7 @@ select { appearance: none; padding-right: 36px; }
 :root[data-theme="dark"] .scan-progress { background: rgba(29,23,27,.94); }
 :root[data-theme="dark"] .scan-progress li.done > span { background: #24372a; color: #90c69d; }
 :root[data-theme="dark"] .inline-alert, :root[data-theme="dark"] .quality-feedback { border-color: #5f4b27; background: #342b1d; color: #e0bd70; }
+:root[data-theme="dark"] .barcode-vinmonopolet-option { border-color: #5d4968; background: #302638; }
 :root[data-theme="dark"] .ai-generated-note { border-color: #5d4968; background: #302638; color: #d7b7e5; }
 :root[data-theme="dark"] .ai-generated-note small { color: #bca9c5; }
 :root[data-theme="dark"] .cache-verification--removed { border-color: #694244; background: #342326; }
@@ -1248,6 +1256,8 @@ select { appearance: none; padding-right: 36px; }
   .choice-back-button { top: 18px; left: 14px; }
   .vinmonopolet-error-actions { align-items: stretch; flex-direction: column; }
   .vinmonopolet-error-actions > * { width: 100%; }
+  .barcode-vinmonopolet-option { align-items: stretch; flex-direction: column; }
+  .barcode-vinmonopolet-option > button { width: 100%; }
   .label-capture, .candidate-results { padding: 18px 14px calc(22px + env(safe-area-inset-bottom)); }
   .inventory-match-screen, .outcome-screen { padding: 18px 14px calc(22px + env(safe-area-inset-bottom)); }
   .label-grid { grid-template-columns: 1fr; }

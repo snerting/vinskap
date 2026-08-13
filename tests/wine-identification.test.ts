@@ -167,6 +167,49 @@ test("identifies from a Vinmonopolet URL using required web search and no images
   ), true);
 });
 
+test("keeps a valid barcode as context when identifying from a Vinmonopolet URL", async () => {
+  let requestBody: Record<string, unknown> | null = null;
+  const result = await requestWineIdentification({
+    ...vinmonopoletInput(async (_url, init) => {
+      requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return apiResponseWithWebSources(
+        identification("identified", [candidate()]),
+        [{ url: VINMONOPOLET_PRODUCT_URL, title: "Balholm Sprudlande Margaret" }],
+      );
+    }),
+    barcode: "7090057530011",
+  });
+
+  const parsedRequestBody = requestBody as Record<string, unknown> | null;
+  assert.ok(parsedRequestBody);
+  assert.equal(parsedRequestBody.tool_choice, "required");
+  const serialized = JSON.stringify(parsedRequestBody);
+  assert.equal((serialized.match(/input_image/g) ?? []).length, 0);
+  assert.match(serialized, /7090057530011/);
+  assert.match(serialized, new RegExp(VINMONOPOLET_PRODUCT_URL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.equal(result.identification.status, "identified");
+});
+
+test("rejects Vinmonopolet URL analysis when label images are also supplied", async () => {
+  let calls = 0;
+  await assert.rejects(
+    requestWineIdentification({
+      ...vinmonopoletInput(async () => {
+        calls += 1;
+        return apiResponseWithWebSources(
+          identification("identified", [candidate()]),
+          [{ url: VINMONOPOLET_PRODUCT_URL, title: "Balholm Sprudlande Margaret" }],
+        );
+      }),
+      images: [{ bytes: new Uint8Array([1, 2, 3]).buffer, mimeType: "image/jpeg", labelType: "front" }],
+    }),
+    (error: unknown) => error instanceof WineIdentificationError
+      && error.status === 400
+      && /etikettbilder/i.test(error.message),
+  );
+  assert.equal(calls, 0);
+});
+
 test("accepts the requested Vinmonopolet product from an open_page action", async () => {
   const result = await requestWineIdentification(vinmonopoletInput(async () => new Response(JSON.stringify({
     status: "completed",

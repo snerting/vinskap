@@ -127,10 +127,10 @@ export async function POST(request: Request) {
       return Response.json({ error: "Legg inn en gyldig produktside fra Vinmonopolet." }, { status: 400 });
     }
     const urlMode = Boolean(vinmonopoletUrl);
-    if (urlMode && (rawBarcode || rawLabelSessionId || requestedImageIds.length > 0)) {
-      return Response.json({ error: "Vinmonopolet-lenke kan ikke analyseres sammen med strekkode eller etikettbilder." }, { status: 400 });
+    if (rawBarcode && !barcode) return Response.json({ error: "Strekkoden er ugyldig." }, { status: 400 });
+    if (urlMode && (rawLabelSessionId || requestedImageIds.length > 0)) {
+      return Response.json({ error: "Vinmonopolet-lenke kan ikke analyseres sammen med etikettbilder." }, { status: 400 });
     }
-    if (!urlMode && rawBarcode && !barcode) return Response.json({ error: "Strekkoden er ugyldig." }, { status: 400 });
     if (!urlMode && rawBarcode && rawLabelSessionId) {
       return Response.json({ error: "Bildene kunne ikke knyttes til flasken. Start på nytt og prøv igjen." }, { status: 400 });
     }
@@ -139,7 +139,9 @@ export async function POST(request: Request) {
       return Response.json({ error: "Vi mistet koblingen til etikettbildet. Gå tilbake og ta bildet på nytt." }, { status: 400 });
     }
     const productNumber = vinmonopoletProductNumber(vinmonopoletUrl);
-    const imageLinkKey = urlMode ? `VINMONOPOLET:${productNumber}` : barcode ?? sessionKey!;
+    const imageLinkKey = urlMode
+      ? `VINMONOPOLET:${productNumber}:${barcode ?? "NO_BARCODE"}`
+      : barcode ?? sessionKey!;
     const labelOnly = !urlMode && barcode === null;
     const retainOverviewImage = body.retainOverviewImage !== false;
     let rows: ImageRow[] = [];
@@ -171,7 +173,7 @@ export async function POST(request: Request) {
     }
 
     const imageSetMaterial = vinmonopoletUrl
-      ? `vinmonopolet:${vinmonopoletUrl}`
+      ? `vinmonopolet:${vinmonopoletUrl}:barcode:${barcode ?? "none"}`
       : rows.map((image) => `${image.labelType}:${image.sha256}`).sort().join("|");
     const imageSetHash = await sha256Hex(new TextEncoder().encode(imageSetMaterial));
     let existing = await database.prepare(`SELECT id, status, response_json AS responseJson, model,
