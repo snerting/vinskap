@@ -44,7 +44,7 @@ Det lokale prøvevinskapet starter tomt. Sett `SEED_DEMO_DATA=true` i `.env.loca
 - **Flere vinskap:** En bruker kan eie flere vinskap og samtidig være medlem av andres. Aktivt vinskap kan byttes i appen og huskes på enheten.
 - **Skanning:** `@zxing/browser` bruker mobilkameraet. Etter strekkoden kan brukeren ta front-, bak- og ekstra etikettbilder. Manuell strekkode og manuell vinregistrering er alltid tilgjengelig ved avvist tillatelse, ugyldig kode, manglende kamera eller analysefeil.
 - **PWA:** Manifest, maskable ikoner, service worker og en ærlig frakoblet-side. API-svar og private HTML-sider caches ikke av service workeren.
-- **Synkronisering:** Bekreftede mutasjoner henter ny tilstand umiddelbart. Aktive klienter oppdaterer i tillegg ved synlighetsendring og hvert 30. sekund.
+- **Synkronisering:** Appen henter ny tilstand når den åpnes og etter bekreftede endringer. Brukeren kan ellers oppdatere manuelt fra hjemsiden, mobiltoppen eller ved å dra hjemsiden ned på en berøringsskjerm.
 
 ## Datamodell og samtidighet
 
@@ -128,6 +128,6 @@ Status prioriteres slik: over anbefalt periode, slutt innen seks måneder, innen
 ## Begrensninger i første versjon
 
 - Appen oppretter en sikker invitasjonslenke, men sender ikke e-post selv. Lenken kan kopieres og sendes i ønsket kanal.
-- D1 har ikke Supabase Realtime; klientene synkroniserer etter handling, ved fokus og hvert 30. sekund.
+- D1 har ikke Supabase Realtime; klientene synkroniserer ved oppstart, etter egne handlinger og når brukeren velger «Oppdater» eller drar hjemsiden ned.
 - Eksterne vinmetadata har ujevn dekning. Manuell registrering er derfor en permanent hovedflyt, ikke bare en nødløsning.
 - Kamera krever HTTPS eller localhost og en nettleser med `getUserMedia`.

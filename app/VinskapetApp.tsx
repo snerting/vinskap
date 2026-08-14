@@ -278,6 +278,16 @@ function displayDate(value: string | null | undefined): string {
   return new Intl.DateTimeFormat("nb-NO", { day: "numeric", month: "short", year: "numeric" }).format(date);
 }
 
+function displaySyncTime(value: string | null | undefined): string {
+  if (!value) return "nettopp";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return displayDate(value);
+  const now = new Date();
+  const time = new Intl.DateTimeFormat("nb-NO", { hour: "2-digit", minute: "2-digit" }).format(date);
+  if (date.toDateString() === now.toDateString()) return `i dag kl. ${time}`;
+  return `${displayDate(value)} kl. ${time}`;
+}
+
 function displayPrice(priceNokOre: number): string {
   if (!priceNokOre) return "Pris ikke oppgitt";
   return new Intl.NumberFormat("nb-NO", { style: "currency", currency: "NOK" }).format(priceNokOre / 100);
@@ -492,7 +502,7 @@ export default function VinskapetApp() {
   const loadSequenceRef = useRef(0);
   const installPromptRef = useRef<BeforeInstallPromptEvent | null>(null);
 
-  const load = useCallback(async (quiet = false, requestedCellarId?: string | null) => {
+  const load = useCallback(async (quiet = false, requestedCellarId?: string | null, reportFailure = false): Promise<void> => {
     const sequence = ++loadSequenceRef.current;
     if (quiet) setSyncing(true); else setLoading(true);
     try {
@@ -513,6 +523,7 @@ export default function VinskapetApp() {
     } catch (caught) {
       if (sequence !== loadSequenceRef.current) return;
       setError(caught instanceof Error ? caught.message : "Kunne ikke hente vinskapet.");
+      if (reportFailure) throw caught;
     } finally {
       if (sequence === loadSequenceRef.current) {
         setLoading(false);
@@ -520,6 +531,19 @@ export default function VinskapetApp() {
       }
     }
   }, []);
+
+  const manualRefresh = useCallback(async () => {
+    if (offline) {
+      setToast({ message: "Koble til nett før du oppdaterer vinskapet." });
+      return;
+    }
+    try {
+      await load(true, undefined, true);
+      setToast({ message: "Vinskapet er oppdatert." });
+    } catch {
+      setToast({ message: "Kunne ikke oppdatere vinskapet." });
+    }
+  }, [load, offline]);
 
   const switchCellar = useCallback(async (cellarId: string, announce = true) => {
     if (!cellarId || cellarId === data?.cellar?.id) return;
@@ -553,17 +577,12 @@ export default function VinskapetApp() {
     const updateNetwork = () => setOffline(!navigator.onLine);
     window.addEventListener("online", updateNetwork);
     window.addEventListener("offline", updateNetwork);
-    const onVisible = () => document.visibilityState === "visible" && void load(true);
-    document.addEventListener("visibilitychange", onVisible);
-    const interval = window.setInterval(() => document.visibilityState === "visible" && void load(true), 30_000);
     if ("serviceWorker" in navigator && process.env.NODE_ENV === "production") {
       void navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" }).catch(() => undefined);
     }
     return () => {
       window.removeEventListener("online", updateNetwork);
       window.removeEventListener("offline", updateNetwork);
-      document.removeEventListener("visibilitychange", onVisible);
-      window.clearInterval(interval);
     };
   }, [load]);
 
@@ -822,14 +841,14 @@ export default function VinskapetApp() {
             <button className="icon-button" type="button" onClick={() => chooseTheme(theme === "light" ? "dark" : "light")} aria-label={theme === "light" ? "Bruk mørkt tema" : "Bruk lyst tema"}>
               {theme === "light" ? <Moon aria-hidden="true" /> : <Sun aria-hidden="true" />}
             </button>
-            <button className="icon-button" type="button" onClick={() => void load(true)} aria-label="Oppdater vinskapet">
+            <button className="icon-button" type="button" onClick={() => void manualRefresh()} aria-label="Oppdater vinskapet" disabled={syncing}>
               <RefreshCw className={syncing ? "spin" : ""} aria-hidden="true" />
             </button>
           </div>
         </header>
 
         <main id="main-content" className="main-content">
-          {tab === "home" && <HomeScreen data={data} onScan={openScanner} onOpen={openWine} onDrink={requestDrink} />}
+          {tab === "home" && <HomeScreen data={data} syncing={syncing} onRefresh={manualRefresh} onScan={openScanner} onOpen={openWine} onDrink={requestDrink} />}
           {tab === "wines" && (
             <InventoryScreen
               data={data}
@@ -1026,7 +1045,19 @@ function NewCellarDialog({ user, action, onCreated, onClose }: { user: AppUser; 
   );
 }
 
-function HomeScreen({ data, onScan, onOpen, onDrink }: { data: AppData; onScan: () => void; onOpen: (wine: Wine) => void; onDrink: (wine: Wine) => void }) {
+function HomeScreen({ data, syncing, onRefresh, onScan, onOpen, onDrink }: {
+  data: AppData;
+  syncing: boolean;
+  onRefresh: () => Promise<void>;
+  onScan: () => void;
+  onOpen: (wine: Wine) => void;
+  onDrink: (wine: Wine) => void;
+}) {
+  const homeRef = useRef<HTMLDivElement | null>(null);
+  const pullStartRef = useRef<number | null>(null);
+  const pullDistanceRef = useRef(0);
+  const [pullDistance, setPullDistance] = useState(0);
+  const [pullRefreshing, setPullRefreshing] = useState(false);
   const available = data.wines.filter((wine) => wine.availableCount > 0).sort(compareDrinkPriority);
   const overdue = available.filter((wine) => getDrinkStatus(wine.drinkStart, wine.drinkEnd) === "overdue");
   const soon = available.filter((wine) => getDrinkStatus(wine.drinkStart, wine.drinkEnd) === "soon");
@@ -1037,8 +1068,72 @@ function HomeScreen({ data, onScan, onOpen, onDrink }: { data: AppData; onScan: 
   const focus = [...overdue, ...soon, ...ready].slice(0, 4);
   const recent = [...available].sort((a, b) => b.latestAdded.localeCompare(a.latestAdded)).slice(0, 4);
 
+  useEffect(() => {
+    const element = homeRef.current;
+    if (!element) return;
+    const resetPull = () => {
+      pullStartRef.current = null;
+      pullDistanceRef.current = 0;
+      setPullDistance(0);
+    };
+    const startPull = (event: TouchEvent) => {
+      if (syncing || pullRefreshing || window.scrollY > 0 || event.touches.length !== 1) return;
+      pullStartRef.current = event.touches[0].clientY;
+    };
+    const movePull = (event: TouchEvent) => {
+      if (pullStartRef.current === null || event.touches.length !== 1) return;
+      const distance = Math.max(0, event.touches[0].clientY - pullStartRef.current);
+      if (!distance) return;
+      event.preventDefault();
+      const resistedDistance = Math.min(92, distance * 0.46);
+      pullDistanceRef.current = resistedDistance;
+      setPullDistance(resistedDistance);
+    };
+    const finishPull = () => {
+      const shouldRefresh = pullDistanceRef.current >= 64 && !syncing && !pullRefreshing;
+      pullStartRef.current = null;
+      if (!shouldRefresh) {
+        resetPull();
+        return;
+      }
+      pullDistanceRef.current = 48;
+      setPullDistance(48);
+      setPullRefreshing(true);
+      void onRefresh().finally(() => {
+        setPullRefreshing(false);
+        resetPull();
+      });
+    };
+
+    element.addEventListener("touchstart", startPull, { passive: true });
+    element.addEventListener("touchmove", movePull, { passive: false });
+    element.addEventListener("touchend", finishPull);
+    element.addEventListener("touchcancel", resetPull);
+    return () => {
+      element.removeEventListener("touchstart", startPull);
+      element.removeEventListener("touchmove", movePull);
+      element.removeEventListener("touchend", finishPull);
+      element.removeEventListener("touchcancel", resetPull);
+    };
+  }, [onRefresh, pullRefreshing, syncing]);
+
   return (
-    <div className="page home-page">
+    <div ref={homeRef} className="page home-page">
+      <div className="home-pull-indicator" style={{ height: pullDistance }} aria-hidden="true">
+        <RefreshCw className={pullRefreshing ? "spin" : ""} />
+        <span>{pullRefreshing ? "Oppdaterer vinskapet" : pullDistance >= 64 ? "Slipp for å oppdatere" : "Dra ned for å oppdatere"}</span>
+      </div>
+
+      <section className="home-sync" aria-label="Synkronisering">
+        <span className="home-sync__status">
+          <RefreshCw className={syncing ? "spin" : ""} aria-hidden="true" />
+          <span><b>{syncing ? "Oppdaterer vinskapet" : "Vinskapet er synkronisert"}</b><small>Sist oppdatert {displaySyncTime(data.syncedAt)}</small></span>
+        </span>
+        <button className="secondary-button secondary-button--compact" type="button" onClick={() => void onRefresh()} disabled={syncing}>
+          <RefreshCw className={syncing ? "spin" : ""} aria-hidden="true" /> {syncing ? "Oppdaterer" : "Oppdater"}
+        </button>
+      </section>
+
       <section className="home-hero">
         <div>
           <span className="eyebrow">{data.cellar?.name}</span>

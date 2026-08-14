@@ -36,6 +36,17 @@ test("ships an installable Norwegian PWA manifest", async () => {
   assert.ok(manifest.icons.some((icon) => icon.sizes === "512x512" && icon.purpose.includes("maskable")));
 });
 
+test("syncs on open and only refreshes again when the user asks", async () => {
+  const source = await readFile(new URL("../app/VinskapetApp.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /queueMicrotask\(\(\) => void load\(\)\)/);
+  assert.doesNotMatch(source, /visibilitychange/);
+  assert.doesNotMatch(source, /window\.setInterval/);
+  assert.match(source, /syncing \? "Oppdaterer" : "Oppdater"/);
+  assert.match(source, /Dra ned for å oppdatere/);
+  assert.match(source, /touchmove/);
+});
+
 test("places the install card above the account card in Profile", async () => {
   const source = await readFile(new URL("../app/VinskapetApp.tsx", import.meta.url), "utf8");
   const installCard = source.indexOf('className="profile-card install-card"');
