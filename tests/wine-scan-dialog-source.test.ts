@@ -45,6 +45,8 @@ test("pastes a validated Vinmonopolet product URL with inline accessible feedbac
   assert.notEqual(extraction, -1, "expected clipboard text to pass through the Vinmonopolet URL extractor");
   assert.ok(extraction > clipboardRead, "expected extraction after reading the clipboard text");
   assert.ok(fieldUpdate > extraction, "expected only the extracted URL to update the field");
+  assert.match(formSource, /onPaste=\{handleVinmonopoletPaste\}/);
+  assert.match(source, /Direkte tilgang ble blokkert[\s\S]{0,120}Ctrl\+V/);
   assert.match(formSource, /role="alert"/);
 });
 

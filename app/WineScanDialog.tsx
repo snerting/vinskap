@@ -30,7 +30,7 @@ import {
   Wine as WineIcon,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type ReactNode } from "react";
 import {
   MAX_LABEL_IMAGES,
   prepareLabelImage,
@@ -736,12 +736,25 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
       setVinmonopoletUrl(url);
       setVinmonopoletClipboardStatus("Vinmonopolet-lenken er limt inn.");
     } catch (error) {
-      setVinmonopoletInputError(error instanceof DOMException && error.name === "NotAllowedError"
-        ? "Nettleseren ga ikke tilgang til utklippstavlen. Tillat tilgang, eller lim inn lenken manuelt."
-        : "Utklippstavlen kunne ikke leses. Lim inn lenken manuelt i feltet.");
+      setVinmonopoletClipboardStatus(error instanceof DOMException && error.name === "NotAllowedError"
+        ? "Direkte tilgang ble blokkert. Klikk i feltet og lim inn med Ctrl+V eller ⌘+V."
+        : "Vi fikk ikke lest utklippstavlen fra knappen. Klikk i feltet og lim inn med Ctrl+V eller ⌘+V.");
     } finally {
       setVinmonopoletPasteBusy(false);
     }
+  };
+
+  const handleVinmonopoletPaste = (event: ClipboardEvent<HTMLInputElement>) => {
+    const clipboardText = event.clipboardData.getData("text");
+    const url = extractVinmonopoletProductUrl(clipboardText);
+    event.preventDefault();
+    clearVinmonopoletInputFeedback();
+    if (!url) {
+      setVinmonopoletInputError("Utklippstavlen inneholder ingen gyldig produktlenke fra Vinmonopolet.");
+      return;
+    }
+    setVinmonopoletUrl(url);
+    setVinmonopoletClipboardStatus("Vinmonopolet-lenken er limt inn.");
   };
 
   const vinmonopoletSubmit = (event: FormEvent) => {
@@ -1062,7 +1075,7 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
         {intent === "add" && <button className="text-button scan-method-fallback" type="button" onClick={openManual}><Keyboard aria-hidden="true" /> Registrer manuelt</button>}
       </div>}
 
-      {mode === "vinmonopolet" && <><ScanProgress active="url" intent="add" origin="vinmonopolet" /><form className="scan-step vinmonopolet-url-step" noValidate onSubmit={vinmonopoletSubmit}><button className="back-button" type="button" onClick={() => code ? returnToLabelPhotos() : setMode("method")}><ArrowLeft /> {code ? "Tilbake til etikettbilder" : "Tilbake til valg"}</button><div className="step-icon"><Link2 aria-hidden="true" /></div><span className="eyebrow">Vinmonopolet-lenke</span><h3>Lim inn lenken til vinen</h3><p>Vi bruker produktsiden som hovedkilde og søker etter utfyllende informasjon på nettet.</p>{linkedBarcodeReadout}<div className="vinmonopolet-url-field"><label htmlFor="vinmonopolet-url">Lenke til produktsiden</label><div className="vinmonopolet-url-input-row"><input id="vinmonopolet-url" type="url" inputMode="url" autoComplete="url" required value={vinmonopoletUrl} aria-invalid={Boolean(vinmonopoletInputError)} aria-describedby={`vinmonopolet-url-help${vinmonopoletInputError ? " vinmonopolet-url-error" : ""}`} onChange={(event) => { setVinmonopoletUrl(event.target.value); clearVinmonopoletInputFeedback(); }} placeholder="https://www.vinmonopolet.no/.../p/11750201" /><button type="button" disabled={vinmonopoletPasteBusy} onClick={() => void pasteVinmonopoletUrl()} aria-label="Lim inn Vinmonopolet-lenke fra utklippstavlen" title="Lim inn fra utklippstavlen">{vinmonopoletPasteBusy ? <LoaderCircle className="spin" aria-hidden="true" /> : <ClipboardPaste aria-hidden="true" />}</button></div><small className="vinmonopolet-url-help" id="vinmonopolet-url-help">Bruk en full produktlenke fra vinmonopolet.no. Tekst rundt lenken fjernes automatisk når du bruker innlimingsknappen.</small>{vinmonopoletInputError && <small className="form-error vinmonopolet-url-error" id="vinmonopolet-url-error" role="alert"><AlertTriangle aria-hidden="true" />{vinmonopoletInputError}</small>}<span className="sr-only" role="status" aria-live="polite">{vinmonopoletClipboardStatus}</span></div><button className="primary-button" disabled={!vinmonopoletUrl.trim() || vinmonopoletPasteBusy}>Finn vinen <ChevronRight /></button></form></>}
+      {mode === "vinmonopolet" && <><ScanProgress active="url" intent="add" origin="vinmonopolet" /><form className="scan-step vinmonopolet-url-step" noValidate onSubmit={vinmonopoletSubmit}><button className="back-button" type="button" onClick={() => code ? returnToLabelPhotos() : setMode("method")}><ArrowLeft /> {code ? "Tilbake til etikettbilder" : "Tilbake til valg"}</button><div className="step-icon"><Link2 aria-hidden="true" /></div><span className="eyebrow">Vinmonopolet-lenke</span><h3>Lim inn lenken til vinen</h3><p>Vi bruker produktsiden som hovedkilde og søker etter utfyllende informasjon på nettet.</p>{linkedBarcodeReadout}<div className="vinmonopolet-url-field"><label htmlFor="vinmonopolet-url">Lenke til produktsiden</label><div className="vinmonopolet-url-input-row"><input id="vinmonopolet-url" type="url" inputMode="url" autoComplete="url" required value={vinmonopoletUrl} aria-invalid={Boolean(vinmonopoletInputError)} aria-describedby={`vinmonopolet-url-help${vinmonopoletInputError ? " vinmonopolet-url-error" : ""}${vinmonopoletClipboardStatus ? " vinmonopolet-url-status" : ""}`} onPaste={handleVinmonopoletPaste} onChange={(event) => { setVinmonopoletUrl(event.target.value); clearVinmonopoletInputFeedback(); }} placeholder="https://www.vinmonopolet.no/.../p/11750201" /><button type="button" disabled={vinmonopoletPasteBusy} onClick={() => void pasteVinmonopoletUrl()} aria-label="Lim inn Vinmonopolet-lenke fra utklippstavlen" title="Lim inn fra utklippstavlen">{vinmonopoletPasteBusy ? <LoaderCircle className="spin" aria-hidden="true" /> : <ClipboardPaste aria-hidden="true" />}</button></div><small className="vinmonopolet-url-help" id="vinmonopolet-url-help">Bruk en full produktlenke fra vinmonopolet.no. Tekst rundt lenken fjernes automatisk når du bruker innlimingsknappen.</small>{vinmonopoletInputError && <small className="form-error vinmonopolet-url-error" id="vinmonopolet-url-error" role="alert"><AlertTriangle aria-hidden="true" />{vinmonopoletInputError}</small>}{vinmonopoletClipboardStatus && <small className="vinmonopolet-url-help vinmonopolet-url-status" id="vinmonopolet-url-status" role="status">{vinmonopoletClipboardStatus}</small>}<span className="sr-only" role="status" aria-live="polite">{vinmonopoletClipboardStatus}</span></div><button className="primary-button" disabled={!vinmonopoletUrl.trim() || vinmonopoletPasteBusy}>Finn vinen <ChevronRight /></button></form></>}
 
       {mode === "vinmonopoletError" && <><ScanProgress active="url" intent="add" origin="vinmonopolet" /><div className="scan-step vinmonopolet-error-step"><button className="back-button" type="button" onClick={() => { setMessage(""); setMode("vinmonopolet"); }}><ArrowLeft /> Endre lenken</button><div className="step-icon step-icon--warning"><AlertTriangle aria-hidden="true" /></div><span className="eyebrow">Vinmonopolet-lenke</span><h3>Vi fant ikke den angitte siden</h3><p role="alert">{message || "Kontroller lenken og prøv igjen, eller bruk etikettbilder for å identifisere vinen."}</p>{linkedBarcodeReadout}{vinmonopoletReadout}<div className="button-row vinmonopolet-error-actions"><button className="primary-button" type="button" disabled={busy || !vinmonopoletUrl} onClick={() => void identifyVinmonopoletUrl(vinmonopoletUrl)}><RotateCcw /> Prøv lenken på nytt</button><button className="secondary-button" type="button" disabled={busy} onClick={returnToLabelPhotos}><Camera /> Bruk etikettbilder</button></div></div></>}
 
