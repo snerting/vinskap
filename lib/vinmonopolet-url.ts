@@ -2,6 +2,9 @@ export const VINMONOPOLET_PRIMARY_SOURCE_ID = "vinmonopolet_primary";
 
 const VINMONOPOLET_HOSTS = new Set(["vinmonopolet.no", "www.vinmonopolet.no"]);
 const PRODUCT_PATH_PATTERN = /\/p\/(\d{5,12})\/?$/;
+const MAX_CLIPBOARD_TEXT_LENGTH = 100_000;
+const HTTPS_URL_PATTERN = /https:\/\/[^\s<>"'`]+/giu;
+const TRAILING_TEXT_DELIMITERS = /[\])}>,.;:!?*_~…»”’]+$/u;
 
 export function normalizeVinmonopoletProductUrl(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -26,6 +29,24 @@ export function normalizeVinmonopoletProductUrl(value: unknown): string | null {
   } catch {
     return null;
   }
+}
+
+export function extractVinmonopoletProductUrl(value: unknown): string | null {
+  if (typeof value !== "string" || !value || value.length > MAX_CLIPBOARD_TEXT_LENGTH) return null;
+
+  for (const match of value.matchAll(HTTPS_URL_PATTERN)) {
+    const candidate = match[0];
+    const normalized = normalizeVinmonopoletProductUrl(candidate);
+    if (normalized) return normalized;
+
+    const withoutTrailingDelimiters = candidate.replace(TRAILING_TEXT_DELIMITERS, "");
+    if (withoutTrailingDelimiters !== candidate) {
+      const normalizedWithoutDelimiters = normalizeVinmonopoletProductUrl(withoutTrailingDelimiters);
+      if (normalizedWithoutDelimiters) return normalizedWithoutDelimiters;
+    }
+  }
+
+  return null;
 }
 
 export function vinmonopoletProductNumber(value: unknown): string | null {

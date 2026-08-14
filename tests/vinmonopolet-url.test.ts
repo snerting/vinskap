@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { normalizeVinmonopoletProductUrl } from "../lib/vinmonopolet-url";
+import { extractVinmonopoletProductUrl, normalizeVinmonopoletProductUrl } from "../lib/vinmonopolet-url";
 
 const PRODUCT_URL = "https://www.vinmonopolet.no/Land/Norge/Vestland/Balholm-Sprudlande-Margaret/p/11750201";
+const OTHER_PRODUCT_URL = "https://www.vinmonopolet.no/Land/Frankrike/Burgund/Annen-vin/p/12345601";
 
 test("accepts and trims a Vinmonopolet product URL", () => {
   assert.equal(normalizeVinmonopoletProductUrl(PRODUCT_URL), PRODUCT_URL);
@@ -45,5 +46,64 @@ test("rejects malformed URLs and Vinmonopolet pages without a numeric product pa
 
   for (const value of invalidUrls) {
     assert.equal(normalizeVinmonopoletProductUrl(value), null, value);
+  }
+});
+
+test("extracts and normalizes a Vinmonopolet product URL from prose and Markdown", () => {
+  const cases = [
+    [PRODUCT_URL, PRODUCT_URL],
+    [`Her er vinen: ${PRODUCT_URL}. God helg!`, PRODUCT_URL],
+    [`[Se produktet](${PRODUCT_URL}?utm_source=deling#produktdetaljer)`, PRODUCT_URL],
+    [`<https://vinmonopolet.no/p/11750201>`, "https://www.vinmonopolet.no/p/11750201"],
+    [`**${PRODUCT_URL}**`, PRODUCT_URL],
+    [`«${PRODUCT_URL}».`, PRODUCT_URL],
+    [`(${PRODUCT_URL}/),`, PRODUCT_URL],
+  ] as const;
+
+  for (const [value, expected] of cases) {
+    assert.equal(extractVinmonopoletProductUrl(value), expected, value);
+  }
+});
+
+test("returns the first valid Vinmonopolet product URL in text", () => {
+  assert.equal(
+    extractVinmonopoletProductUrl(`Ignorer https://example.com/p/999999. Bruk ${OTHER_PRODUCT_URL}, ikke ${PRODUCT_URL}.`),
+    OTHER_PRODUCT_URL,
+  );
+  assert.equal(
+    extractVinmonopoletProductUrl(`Ugyldig https://www.vinmonopolet.no.example.com/p/999999 før ${PRODUCT_URL}`),
+    PRODUCT_URL,
+  );
+});
+
+test("does not extract insecure or deceptive Vinmonopolet-looking URLs", () => {
+  const invalidTexts = [
+    `Bare HTTP: ${PRODUCT_URL.replace("https://", "http://")}`,
+    "Se https://www.vinmonopolet.no.example.com/p/11750201",
+    "Se https://www.vinmonopolet.no@evil.example/p/11750201",
+    "Se https://bruker@www.vinmonopolet.no/p/11750201",
+    "Se https://www.vinmonopolet.no:8443/p/11750201",
+    "Se https://butikk.vinmonopolet.no/p/11750201",
+    "Se https://www.vinmonopolet.no/search?q=11750201",
+  ];
+
+  for (const value of invalidTexts) {
+    assert.equal(extractVinmonopoletProductUrl(value), null, value);
+  }
+});
+
+test("handles empty, non-string and excessively large clipboard values safely", () => {
+  const invalidValues = [
+    null,
+    undefined,
+    11750201,
+    {},
+    "",
+    "ingen lenke her",
+    `${"x".repeat(100_001)} ${PRODUCT_URL}`,
+  ];
+
+  for (const value of invalidValues) {
+    assert.equal(extractVinmonopoletProductUrl(value), null, String(value).slice(0, 120));
   }
 });

@@ -22,6 +22,32 @@ test("offers the Vinmonopolet fallback from labels without discarding a scanned 
   assert.match(identifySource, /body:\s*JSON\.stringify\(\{[\s\S]*barcode[\s\S]*vinmonopoletUrl:\s*url[\s\S]*\}\)/);
 });
 
+test("pastes a validated Vinmonopolet product URL with inline accessible feedback", async () => {
+  const source = await readFile(new URL("../app/WineScanDialog.tsx", import.meta.url), "utf8");
+  const formStart = source.indexOf('{mode === "vinmonopolet"');
+  const formEnd = source.indexOf('{mode === "vinmonopoletError"', formStart);
+  const formSource = source.slice(formStart, formEnd);
+  const clipboardReadPattern = /navigator\.clipboard(?:\?\.)?\.?readText\s*\(\s*\)/;
+  const clipboardRead = source.search(clipboardReadPattern);
+  const extraction = source.indexOf("extractVinmonopoletProductUrl", clipboardRead);
+  const fieldUpdate = source.indexOf("setVinmonopoletUrl", extraction);
+
+  assert.notEqual(formStart, -1, "expected the Vinmonopolet URL form");
+  assert.notEqual(formEnd, -1, "expected the complete Vinmonopolet URL form");
+
+  const pasteButton = [...formSource.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/gi)]
+    .map((match) => match[0])
+    .find((button) => /lim inn/i.test(button) && /(utklippstavl|clipboard|lenke)/i.test(button));
+  assert.ok(pasteButton, "expected an accessible Vinmonopolet URL paste button");
+  assert.match(pasteButton, /\btype="button"/);
+
+  assert.notEqual(clipboardRead, -1, "expected the URL paste action to read clipboard text");
+  assert.notEqual(extraction, -1, "expected clipboard text to pass through the Vinmonopolet URL extractor");
+  assert.ok(extraction > clipboardRead, "expected extraction after reading the clipboard text");
+  assert.ok(fieldUpdate > extraction, "expected only the extracted URL to update the field");
+  assert.match(formSource, /role="alert"/);
+});
+
 test("prefills the editable purchase price from a Vinmonopolet candidate", async () => {
   const source = await readFile(new URL("../app/WineScanDialog.tsx", import.meta.url), "utf8");
   const formHelperStart = source.indexOf("function suggestedPurchasePrice");

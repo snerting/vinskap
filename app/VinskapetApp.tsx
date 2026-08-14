@@ -11,6 +11,7 @@ import {
   ChevronRight,
   CircleCheck,
   Clock3,
+  ClipboardPaste,
   Copy,
   Download,
   Ellipsis,
@@ -48,6 +49,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Image from "next/image";
+import { readClipboardImageFile } from "@/lib/clipboard-image";
 import { prepareLabelImage } from "@/lib/image-quality";
 import { formatPurchasePriceInput, isPartialPurchasePrice, isValidPurchaseDate, isValidPurchasePrice } from "@/lib/purchase";
 import { compareDrinkPriority, getDrinkStatus, type DrinkStatus } from "@/lib/wine-logic";
@@ -2164,10 +2166,7 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
       setBusy(false);
     }
   };
-  const replaceImage = async (file: File | undefined) => {
-    if (!file || !cellarId) return;
-    setImageBusy(true);
-    setImageError(null);
+  const saveFrontImage = async (file: File) => {
     let uploadedImageId = "";
     try {
       const prepared = await prepareLabelImage(file);
@@ -2188,7 +2187,30 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
       if (uploadedImageId) {
         await fetch(`/api/label-images/${encodeURIComponent(uploadedImageId)}`, { method: "DELETE" }).catch(() => undefined);
       }
+      throw caught;
+    }
+  };
+  const replaceImage = async (file: File | undefined) => {
+    if (!file || !cellarId || imageBusy) return;
+    setImageBusy(true);
+    setImageError(null);
+    try {
+      await saveFrontImage(file);
+    } catch (caught) {
       setImageError(caught instanceof Error ? caught.message : "Bildet kunne ikke lagres.");
+    } finally {
+      setImageBusy(false);
+    }
+  };
+  const pasteImage = async () => {
+    if (!cellarId || imageBusy) return;
+    setImageBusy(true);
+    setImageError(null);
+    try {
+      const file = await readClipboardImageFile();
+      await saveFrontImage(file);
+    } catch (caught) {
+      setImageError(caught instanceof Error ? caught.message : "Bildet kunne ikke limes inn.");
     } finally {
       setImageBusy(false);
     }
@@ -2383,12 +2405,13 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
         </div>
       </div>
       <section className="detail-image-manager" aria-label="Oversiktsbilde">
-        <div><b>Frontetikett i oversikten</b></div>
+        <div><b>Frontetikett i oversikten</b><small>JPEG, PNG eller WebP · maks 12 MB</small></div>
         <div className="detail-image-manager__actions">
           <label className={`secondary-button detail-image-upload ${imageBusy ? "disabled" : ""}`}>
             {imageBusy ? <LoaderCircle className="spin" /> : <Camera />} {wine.imageUrl ? "Bytt bilde" : "Legg til bilde"}
             <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={imageBusy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void replaceImage(file); }} />
           </label>
+          <button className="secondary-button" type="button" disabled={imageBusy} onClick={() => void pasteImage()} aria-label="Lim inn bilde fra utklippstavlen som frontetikett" title="Lim inn bilde fra utklippstavlen"><ClipboardPaste aria-hidden="true" /> Lim inn bilde</button>
           {wine.imageUrl && <button className="text-button" type="button" disabled={imageBusy} onClick={() => void removeImage()}><ImageOff /> Fjern bilde</button>}
         </div>
         {imageError && <p className="form-error" role="alert"><AlertTriangle />{imageError}</p>}

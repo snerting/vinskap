@@ -887,7 +887,15 @@ select { appearance: none; padding-right: 36px; }
 .scan-step label { max-width: 430px; width: 100%; margin: 0 auto 12px; text-align: left; }
 .scan-step > .primary-button { max-width: 430px; width: 100%; margin: 0 auto; }
 .scan-step .button-row { justify-content: center; }
+.vinmonopolet-url-field { display: grid; max-width: 430px; width: 100%; gap: 7px; margin: 0 auto 12px; text-align: left; }
+.vinmonopolet-url-input-row { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) 50px; gap: 8px; }
+.vinmonopolet-url-input-row input { min-width: 0; }
+.vinmonopolet-url-input-row input[aria-invalid="true"] { border-color: var(--danger); }
+.vinmonopolet-url-input-row button { display: grid; width: 50px; min-height: 48px; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); color: var(--wine); }
+.vinmonopolet-url-input-row button:hover:not(:disabled) { border-color: #b77a91; background: var(--wine-soft); }
+.vinmonopolet-url-input-row button svg { width: 20px; height: 20px; }
 .vinmonopolet-url-help { color: var(--muted); font-weight: 500; line-height: 1.4; }
+.vinmonopolet-url-error { margin: 2px 0 0; font-weight: 650; line-height: 1.4; }
 .vinmonopolet-url-readout { max-width: 430px; width: 100%; margin: 0 auto 18px; text-align: left; }
 .vinmonopolet-url-readout > span { min-width: 0; }
 .vinmonopolet-url-readout b { font-size: .78rem; line-height: 1.45; overflow-wrap: anywhere; }

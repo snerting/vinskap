@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { analyzeImagePixels, imageQualityIssues } from "../lib/image-quality";
+import {
+  MAX_SOURCE_IMAGE_BYTES,
+  analyzeImagePixels,
+  imageQualityIssues,
+  prepareLabelImage,
+} from "../lib/image-quality";
 import { imageQualityFixtures } from "./fixtures/image-quality-fixtures";
 
 function issues(name: keyof typeof imageQualityFixtures, width = 1400, height = 1000) {
@@ -33,4 +38,12 @@ test("detects broad glare and a label that occupies too little of the frame", ()
 test("blocks images below the minimum resolution", () => {
   const result = issues("readableLabel", 640, 480).issues;
   assert.ok(result.some((issue) => issue.code === "too_small" && issue.severity === "error"));
+});
+
+test("rejects oversized and unsupported source files before image decoding", async () => {
+  const oversized = new File([new Uint8Array(MAX_SOURCE_IMAGE_BYTES + 1)], "stor.png", { type: "image/png" });
+  await assert.rejects(() => prepareLabelImage(oversized), /Bildet er for stort.*under 12 MB/);
+
+  const unsupported = new File([new TextEncoder().encode("ikke et bilde")], "etikett.gif", { type: "image/gif" });
+  await assert.rejects(() => prepareLabelImage(unsupported), /JPEG, PNG eller WebP/);
 });

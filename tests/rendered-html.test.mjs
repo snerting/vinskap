@@ -160,6 +160,41 @@ test("copies the wine name from the detail modal with accessible feedback", asyn
   assert.match(styles, /\.detail-name-copy\.is-error/);
 });
 
+test("pastes a clipboard image into the wine detail front label with accessible feedback", async () => {
+  const source = await readFile(new URL("../app/VinskapetApp.tsx", import.meta.url), "utf8");
+  const detailStart = source.indexOf("function WineDetail(");
+  const detailEnd = source.indexOf("function ConsumptionReview(", detailStart);
+  const detailSource = source.slice(detailStart, detailEnd);
+  const managerStart = detailSource.indexOf('className="detail-image-manager"');
+  const managerEnd = detailSource.indexOf("</section>", managerStart);
+  const managerSource = detailSource.slice(managerStart, managerEnd);
+
+  assert.notEqual(detailStart, -1, "expected the wine detail modal");
+  assert.notEqual(managerStart, -1, "expected the front-label image manager");
+  assert.notEqual(managerEnd, -1, "expected the complete front-label image manager");
+
+  const pasteButton = [...managerSource.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/gi)]
+    .map((match) => match[0])
+    .find((button) => /lim inn/i.test(button) && /(utklippstavl|clipboard|bilde)/i.test(button));
+  assert.ok(pasteButton, "expected an accessible clipboard-image paste button");
+  assert.match(pasteButton, /\btype="button"/);
+
+  const clipboardRead = /(?:navigator\.clipboard(?:\?\.)?\.?read\s*\(|\b(?:read|paste)\w*Clipboard\w*\s*\()/i;
+  assert.match(detailSource, clipboardRead);
+  assert.match(managerSource, /onChange=\{[\s\S]{0,300}replaceImage\s*\(/);
+  assert.match(
+    detailSource,
+    /(?:navigator\.clipboard(?:\?\.)?\.?read\s*\(|\b(?:read|paste)\w*Clipboard\w*\s*\()[\s\S]{0,1400}(?:await\s+|void\s+)?(?:save|replace)\w*(?:Front|Image)\w*\s*\(/i,
+    "expected the pasted image to use the existing front-image replacement pipeline",
+  );
+  assert.match(
+    detailSource,
+    /(?:navigator\.clipboard(?:\?\.)?\.?read\s*\(|\b(?:read|paste)\w*Clipboard\w*\s*\()[\s\S]{0,1800}set(?:ImageError|\w*Error|Message)\s*\(/i,
+    "expected clipboard failures to reach visible feedback state",
+  );
+  assert.match(managerSource, /role="alert"/);
+});
+
 test("shows every saved wine source as a separate external link", async () => {
   const source = await readFile(new URL("../app/VinskapetApp.tsx", import.meta.url), "utf8");
   const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
