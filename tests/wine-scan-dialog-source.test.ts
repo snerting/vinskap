@@ -22,6 +22,17 @@ test("offers the Vinmonopolet fallback from labels without discarding a scanned 
   assert.match(identifySource, /body:\s*JSON\.stringify\(\{[\s\S]*barcode[\s\S]*vinmonopoletUrl:\s*url[\s\S]*\}\)/);
 });
 
+test("only offers label-image fallback when a Vinmonopolet lookup has no candidates", async () => {
+  const source = await readFile(new URL("../app/WineScanDialog.tsx", import.meta.url), "utf8");
+  const candidatesStart = source.indexOf('{mode === "candidates"');
+  const candidatesEnd = source.indexOf('{mode === "inventory"', candidatesStart);
+  const candidatesSource = source.slice(candidatesStart, candidatesEnd);
+
+  assert.notEqual(candidatesStart, -1, "expected the candidate results screen");
+  assert.notEqual(candidatesEnd, -1, "expected the complete candidate results screen");
+  assert.match(candidatesSource, /identification\.candidates\.length === 0 && <button[^>]*>[\s\S]*?Bruk etikettbilder<\/button>/);
+});
+
 test("pastes a validated Vinmonopolet product URL with inline accessible feedback", async () => {
   const source = await readFile(new URL("../app/WineScanDialog.tsx", import.meta.url), "utf8");
   const formStart = source.indexOf('{mode === "vinmonopolet"');

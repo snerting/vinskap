@@ -12,6 +12,10 @@ export type ImageQualityIssue = {
   severity: "error" | "warning";
 };
 
+export function blocksWineOverviewImage(issue: ImageQualityIssue): boolean {
+  return issue.severity === "error" && issue.code !== "too_small";
+}
+
 export type ImageQualityMetrics = {
   meanLuminance: number;
   darkPixelFraction: number;

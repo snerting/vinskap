@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   MAX_SOURCE_IMAGE_BYTES,
   analyzeImagePixels,
+  blocksWineOverviewImage,
   imageQualityIssues,
   prepareLabelImage,
 } from "../lib/image-quality";
@@ -38,6 +39,19 @@ test("detects broad glare and a label that occupies too little of the frame", ()
 test("blocks images below the minimum resolution", () => {
   const result = issues("readableLabel", 640, 480).issues;
   assert.ok(result.some((issue) => issue.code === "too_small" && issue.severity === "error"));
+});
+
+test("allows low-resolution wine overview images while retaining other blocking errors", () => {
+  assert.equal(blocksWineOverviewImage({
+    code: "too_small",
+    message: "Bildet har for lav oppløsning.",
+    severity: "error",
+  }), false);
+  assert.equal(blocksWineOverviewImage({
+    code: "decode_failed",
+    message: "Bildet kunne ikke åpnes.",
+    severity: "error",
+  }), true);
 });
 
 test("rejects oversized and unsupported source files before image decoding", async () => {
