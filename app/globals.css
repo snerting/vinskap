@@ -1149,6 +1149,23 @@ select { appearance: none; padding-right: 36px; }
 .manual-fallback { margin: 18px auto 0; }
 .different-vintage { display: grid; gap: 8px; margin-top: 22px; padding: 18px; border: 1px solid var(--line); border-radius: 17px; background: var(--paper); text-align: left; }
 .different-vintage p { margin: 0 0 5px; color: var(--muted); }
+.known-vintage-review { display: grid; gap: 14px; margin: 0 0 16px; padding: 16px; border: 1px solid color-mix(in srgb, var(--wine) 24%, var(--line)); border-radius: 17px; background: var(--paper); }
+.known-vintage-review__heading { display: grid; gap: 3px; }
+.known-vintage-review__heading > b { font-size: .9rem; }
+.known-vintage-review__heading p { margin: 0; font-size: .8rem; line-height: 1.45; }
+.known-vintage-review__fields { display: grid; grid-template-columns: .8fr 1fr 1fr; gap: 10px; }
+.known-vintage-review__fields label, .known-vintage-review__fields input { min-width: 0; }
+.known-link-copy { width: max-content; max-width: 100%; }
+.known-link-copy.is-copied { border-color: #79a486; background: var(--sage-soft); color: var(--sage); }
+.known-link-copy.is-error { border-color: #c97975; background: #fff0ee; color: var(--danger); }
+.known-vintage-review__error { margin: 0; }
+.different-vintage--open { gap: 14px; border-color: color-mix(in srgb, var(--wine) 28%, var(--line)); background: var(--surface); }
+.newer-vintage-link { display: grid; gap: 12px; padding-top: 13px; border-top: 1px solid var(--line); }
+.newer-vintage-link__heading { display: grid; gap: 4px; }
+.newer-vintage-link__heading > b { font-family: Georgia, serif; font-size: 1.15rem; font-weight: 500; }
+.newer-vintage-link__heading > small { color: var(--muted); line-height: 1.4; }
+.newer-vintage-link .vinmonopolet-url-field { max-width: none; margin: 0; }
+.newer-vintage-link .button-row { justify-content: flex-start; }
 .label-capture, .candidate-results { padding: 22px; }
 .label-capture > header, .candidate-results > header { max-width: 580px; margin: 0 auto 18px; text-align: center; }
 .label-capture h3, .candidate-results h3 { margin: 5px 0 8px; font-family: Georgia, serif; font-size: clamp(1.45rem, 5vw, 1.9rem); font-weight: 500; }
@@ -1294,6 +1311,7 @@ select { appearance: none; padding-right: 36px; }
 :root[data-theme="dark"] .ai-generated-note { border-color: #5d4968; background: #302638; color: #d7b7e5; }
 :root[data-theme="dark"] .ai-generated-note small { color: #bca9c5; }
 :root[data-theme="dark"] .cache-verification--removed { border-color: #694244; background: #342326; }
+:root[data-theme="dark"] .known-link-copy.is-error { border-color: #744346; background: #3b2426; }
 :root[data-theme="dark"] .quality-feedback--error { background: #3b2426; color: #e39a9a; }
 :root[data-theme="dark"] .confidence-badge--high { background: #24372a; color: #90c69d; }
 :root[data-theme="dark"] .confidence-badge--medium { background: #3a301e; color: #e0bd70; }
@@ -1316,6 +1334,10 @@ select { appearance: none; padding-right: 36px; }
   .vinmonopolet-error-actions > * { width: 100%; }
   .barcode-vinmonopolet-option { align-items: stretch; flex-direction: column; }
   .barcode-vinmonopolet-option > button { width: 100%; }
+  .known-vintage-review__fields { grid-template-columns: 1fr; }
+  .known-link-copy { width: 100%; }
+  .newer-vintage-link .button-row { align-items: stretch; flex-direction: column; }
+  .newer-vintage-link .button-row > * { width: 100%; }
   .label-capture, .candidate-results { padding: 18px 14px calc(22px + env(safe-area-inset-bottom)); }
   .inventory-match-screen, .outcome-screen { padding: 18px 14px calc(22px + env(safe-area-inset-bottom)); }
   .label-grid { grid-template-columns: 1fr; }

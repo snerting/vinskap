@@ -9,6 +9,10 @@ import {
   type VintageAiManualFieldName,
 } from "@/lib/ai-manual-overrides";
 import { labelImageIdFromUrl, labelImageUrl } from "@/lib/label-image-retention";
+import {
+  VINTAGE_PROFILE_AI_MANUAL_FIELDS,
+  cloneKnownVintageProfile,
+} from "@/lib/known-vintage-profile";
 import { estimateDrinkWindow, normalizeBarcode, normalizeVintage, parseStringList, safeJsonList } from "@/lib/wine-logic";
 import { SERVING_STYLE_VALUES, normalizeFoodPairings, normalizeServingStyle } from "@/lib/wine-profile";
 import { candidateInternetSourceIds } from "@/lib/wine-sources";
@@ -23,9 +27,7 @@ type Payload = Record<string, unknown>;
 const REMOVAL_REASONS = new Set(["given_away", "broken", "other"]);
 const AI_PRODUCT_SOURCES = new Set(["openai_label", "openai_cache"]);
 const DRINK_AI_MANUAL_FIELDS = ["drinkStart", "drinkEnd", "drinkExplanation"] as const satisfies readonly VintageAiManualFieldName[];
-const PROFILE_AI_MANUAL_FIELDS = VINTAGE_AI_MANUAL_FIELD_NAMES.filter((field) => (
-  field !== "vintage" && !DRINK_AI_MANUAL_FIELDS.includes(field as typeof DRINK_AI_MANUAL_FIELDS[number])
-));
+const PROFILE_AI_MANUAL_FIELDS = VINTAGE_PROFILE_AI_MANUAL_FIELDS;
 
 type WineUpdateRow = {
   productId: string;
@@ -78,6 +80,11 @@ type ExistingProductRow = {
 
 type ExistingVintageRow = {
   id: string;
+  drinkStart: string | null;
+  drinkEnd: string | null;
+  drinkSource: string;
+  drinkConfidence: string;
+  drinkExplanation: string | null;
   drinkWindowManual: number;
   profileSource: string;
   foodPairingsJson: string;
@@ -423,6 +430,12 @@ export async function POST(request: Request) {
         : "manual";
       let sourceUrl = text(body.sourceUrl, 500) || null;
       const vintage = normalizeVintage(text(body.vintage, 20));
+      const knownVintageId = text(body.knownVintageId, 80);
+      const knownDrinkStart = knownVintageId ? strictMonth(body.drinkStart, "Drikk fra") : null;
+      const knownDrinkEnd = knownVintageId ? strictMonth(body.drinkEnd, "Drikk til") : null;
+      if (knownVintageId && ((knownDrinkStart && !knownDrinkEnd) || (!knownDrinkStart && knownDrinkEnd) || (knownDrinkStart && knownDrinkEnd && knownDrinkStart > knownDrinkEnd))) {
+        fail("Drikkeperioden må ha gyldig start og slutt.");
+      }
       const count = Math.max(1, Math.min(99, Number(body.count) || 1));
       const suppliedPurchaseDate = body.purchaseDate == null ? "" : String(body.purchaseDate).trim();
       const purchaseDate = suppliedPurchaseDate || todayInTimeZone();
@@ -515,6 +528,35 @@ export async function POST(request: Request) {
           FROM wine_products WHERE cellar_id = ? AND barcode = ? LIMIT 1`)
         .bind(cellarId, barcode)
         .first<ExistingProductRow>();
+      let knownSourceVintage: ExistingVintageRow | null = null;
+      if (knownVintageId) {
+        if (!product) fail("Den valgte vinen finnes ikke lenger.", 409);
+        const [sourceVintage, targetVintage] = await Promise.all([
+          database.prepare(`SELECT id, drink_start AS drinkStart, drink_end AS drinkEnd,
+            drink_source AS drinkSource, drink_confidence AS drinkConfidence,
+            drink_explanation AS drinkExplanation, drink_window_manual AS drinkWindowManual,
+            food_pairings_json AS foodPairingsJson, serving_style AS servingStyle,
+            serving_advice AS servingAdvice, aromas_json AS aromasJson, flavors_json AS flavorsJson,
+            tasting_note AS tastingNote, storage_advice AS storageAdvice,
+            storage_temperature_min_c AS storageTemperatureMinC,
+            storage_temperature_max_c AS storageTemperatureMaxC,
+            serving_temperature_min_c AS servingTemperatureMinC,
+            serving_temperature_max_c AS servingTemperatureMaxC,
+            profile_source AS profileSource, ai_manual_fields_json AS aiManualFieldsJson
+            FROM wine_vintages WHERE id = ? AND product_id = ? LIMIT 1`)
+            .bind(knownVintageId, product.id)
+            .first<ExistingVintageRow>(),
+          database.prepare(`SELECT id FROM wine_vintages
+            WHERE product_id = ? AND vintage_label = ? LIMIT 1`)
+            .bind(product.id, vintage)
+            .first<{ id: string }>(),
+        ]);
+        if (!sourceVintage) fail("Den valgte årgangen finnes ikke lenger.", 409);
+        if (targetVintage && targetVintage.id !== knownVintageId) {
+          fail("Denne årgangen finnes allerede. Velg den fra listen i stedet.", 409);
+        }
+        knownSourceVintage = sourceVintage;
+      }
       if (!product) {
         const productId = crypto.randomUUID();
         await database.prepare(`INSERT OR IGNORE INTO wine_products
@@ -594,7 +636,9 @@ export async function POST(request: Request) {
       const servingTemperature = temperatureRange(identificationCandidate?.servingTemperatureC);
 
       let wineVintage = await database
-        .prepare(`SELECT id, drink_window_manual AS drinkWindowManual,
+        .prepare(`SELECT id, drink_start AS drinkStart, drink_end AS drinkEnd,
+          drink_source AS drinkSource, drink_confidence AS drinkConfidence,
+          drink_explanation AS drinkExplanation, drink_window_manual AS drinkWindowManual,
           food_pairings_json AS foodPairingsJson, serving_style AS servingStyle,
           serving_advice AS servingAdvice, aromas_json AS aromasJson, flavors_json AS flavorsJson,
           tasting_note AS tastingNote, storage_advice AS storageAdvice,
@@ -627,6 +671,10 @@ export async function POST(request: Request) {
         const candidateReasons = identificationCandidate && Array.isArray(identificationCandidate.confidenceReasons)
           ? identificationCandidate.confidenceReasons.map(String).slice(0, 4).join(" ").slice(0, 1000)
           : "";
+        const inheritedProfile = knownSourceVintage && !identificationCandidate
+          ? cloneKnownVintageProfile(knownSourceVintage)
+          : null;
+        const inheritedProfileManualFields = inheritedProfile?.aiManualFields ?? initialVintageAiManualFields;
         const vintageId = crypto.randomUUID();
         await database.prepare(`INSERT OR IGNORE INTO wine_vintages
           (id, product_id, vintage_label, drink_start, drink_end, drink_source, drink_confidence, drink_explanation,
@@ -646,23 +694,25 @@ export async function POST(request: Request) {
               ? candidateReasons || "Kildebelagt intervall fra den bekreftede etikettanalysen."
               : isManual ? "Perioden er satt av et medlem i vinskapet." : estimate.explanation,
             isManual && !usesCandidateWindow ? 1 : 0,
-            JSON.stringify(foodPairings),
-            servingStyle,
-            servingAdvice,
-            JSON.stringify(aromas),
-            JSON.stringify(flavors),
-            tastingNote,
-            storageAdvice,
-            storageTemperature?.minC ?? null,
-            storageTemperature?.maxC ?? null,
-            servingTemperature?.minC ?? null,
-            servingTemperature?.maxC ?? null,
-            identificationCandidate ? "openai" : "manual",
-            JSON.stringify(initialVintageAiManualFields),
+            inheritedProfile?.foodPairingsJson ?? JSON.stringify(foodPairings),
+            inheritedProfile?.servingStyle ?? servingStyle,
+            inheritedProfile?.servingAdvice ?? servingAdvice,
+            inheritedProfile?.aromasJson ?? JSON.stringify(aromas),
+            inheritedProfile?.flavorsJson ?? JSON.stringify(flavors),
+            inheritedProfile?.tastingNote ?? tastingNote,
+            inheritedProfile?.storageAdvice ?? storageAdvice,
+            inheritedProfile?.storageTemperatureMinC ?? storageTemperature?.minC ?? null,
+            inheritedProfile?.storageTemperatureMaxC ?? storageTemperature?.maxC ?? null,
+            inheritedProfile?.servingTemperatureMinC ?? servingTemperature?.minC ?? null,
+            inheritedProfile?.servingTemperatureMaxC ?? servingTemperature?.maxC ?? null,
+            inheritedProfile?.profileSource ?? (identificationCandidate ? "openai" : "manual"),
+            JSON.stringify(inheritedProfileManualFields),
           )
           .run();
         wineVintage = await database
-          .prepare(`SELECT id, drink_window_manual AS drinkWindowManual,
+          .prepare(`SELECT id, drink_start AS drinkStart, drink_end AS drinkEnd,
+            drink_source AS drinkSource, drink_confidence AS drinkConfidence,
+            drink_explanation AS drinkExplanation, drink_window_manual AS drinkWindowManual,
             food_pairings_json AS foodPairingsJson, serving_style AS servingStyle,
             serving_advice AS servingAdvice, aromas_json AS aromasJson, flavors_json AS flavorsJson,
             tasting_note AS tastingNote, storage_advice AS storageAdvice,
@@ -676,6 +726,47 @@ export async function POST(request: Request) {
           .first<ExistingVintageRow>();
       }
       if (!wineVintage) fail("Årgangen kunne ikke lagres.", 500);
+      let knownVintageReviewUpdate: {
+        start: string | null;
+        end: string | null;
+        source: string;
+        confidence: string;
+        explanation: string;
+        manual: number;
+        aiManualFieldsJson: string;
+      } | null = null;
+      if (knownVintageId && wineVintage.id === knownVintageId && (knownDrinkStart !== wineVintage.drinkStart || knownDrinkEnd !== wineVintage.drinkEnd)) {
+        const explanation = knownDrinkStart && knownDrinkEnd
+          ? "Perioden er satt av et medlem i vinskapet."
+          : "Det finnes ikke nok informasjon til å beregne en periode.";
+        const existingManualFields = parseAiManualFields(wineVintage.aiManualFieldsJson, VINTAGE_AI_MANUAL_FIELD_NAMES);
+        const drinkHasAiOrigin = wineVintage.drinkSource === "external"
+          || DRINK_AI_MANUAL_FIELDS.some((field) => existingManualFields.includes(field));
+        const aiManualFields = appendChangedAiManualFields({
+          existingFields: existingManualFields,
+          allowedFields: VINTAGE_AI_MANUAL_FIELD_NAMES,
+          stored: {
+            drinkStart: wineVintage.drinkStart,
+            drinkEnd: wineVintage.drinkEnd,
+            drinkExplanation: wineVintage.drinkExplanation,
+          },
+          submitted: {
+            drinkStart: knownDrinkStart,
+            drinkEnd: knownDrinkEnd,
+            drinkExplanation: explanation,
+          },
+          aiGenerated: drinkHasAiOrigin,
+        });
+        knownVintageReviewUpdate = {
+          start: knownDrinkStart,
+          end: knownDrinkEnd,
+          source: knownDrinkStart && knownDrinkEnd ? "manual" : "estimate",
+          confidence: knownDrinkStart && knownDrinkEnd ? "high" : "low",
+          explanation,
+          manual: knownDrinkStart && knownDrinkEnd ? 1 : 0,
+          aiManualFieldsJson: JSON.stringify(aiManualFields),
+        };
+      }
       if (identificationCandidate) {
         const manualFields = parseAiManualFields(wineVintage.aiManualFieldsJson, VINTAGE_AI_MANUAL_FIELD_NAMES);
         const nextFoodPairings = isFieldManuallyOverridden(manualFields, "foodPairings")
@@ -729,6 +820,24 @@ export async function POST(request: Request) {
       }
 
       const persistenceStatements: D1PreparedStatement[] = [];
+      if (knownVintageReviewUpdate) {
+        persistenceStatements.push(
+          database.prepare(`UPDATE wine_vintages SET drink_start = ?, drink_end = ?, drink_source = ?,
+            drink_confidence = ?, drink_explanation = ?, drink_window_manual = ?, ai_manual_fields_json = ?,
+            updated_at = CURRENT_TIMESTAMP WHERE id = ? AND product_id = ?`)
+            .bind(
+              knownVintageReviewUpdate.start,
+              knownVintageReviewUpdate.end,
+              knownVintageReviewUpdate.source,
+              knownVintageReviewUpdate.confidence,
+              knownVintageReviewUpdate.explanation,
+              knownVintageReviewUpdate.manual,
+              knownVintageReviewUpdate.aiManualFieldsJson,
+              wineVintage.id,
+              product.id,
+            ),
+        );
+      }
       tagAssignments.forEach((tag) => {
         if (tag.create) {
           persistenceStatements.push(

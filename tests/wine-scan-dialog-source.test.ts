@@ -115,7 +115,77 @@ test("offers merkelapper beside purchase details and saves them with the wine", 
 
   assert.match(saveSource, /tagIds:\s*selectedTagIds/);
   assert.match(saveSource, /newTagNames/);
-  assert.match(knownSource, /tagIds:\s*selectedTagIds/);
+  assert.match(knownSource, /tagIds:\s*\[\.\.\.new Set/);
   assert.match(knownSource, /newTagNames/);
   assert.match(appSource, /<WineScanDialog[\s\S]*tags=\{data\.tags\}/);
+});
+
+test("hydrates and saves the selected known vintage review fields", async () => {
+  const source = await readFile(new URL("../app/WineScanDialog.tsx", import.meta.url), "utf8");
+  const lookupStart = source.indexOf("const lookup = useCallback");
+  const lookupEnd = source.indexOf("useEffect(() =>", lookupStart);
+  const lookupSource = source.slice(lookupStart, lookupEnd);
+  const knownStart = source.indexOf('{mode === "known"');
+  const knownEnd = source.indexOf('{mode === "labels"', knownStart);
+  const knownSource = source.slice(knownStart, knownEnd);
+  const addStart = source.indexOf("const addKnown");
+  const addEnd = source.indexOf("const captureImage", addStart);
+  const addSource = source.slice(addStart, addEnd);
+
+  assert.match(lookupSource, /setKnownVintageDraft\(draftFromKnownVintage\(firstVintage\)\)/);
+  assert.match(knownSource, /onChange=\{\(\) => chooseKnownVintage\(vintage\)\}/);
+  assert.match(knownSource, /Kontroller årgang og drikkeperiode/);
+  assert.match(knownSource, /value=\{knownVintageDraft\.vintage\}/);
+  assert.match(knownSource, /value=\{knownVintageDraft\.drinkStart\}/);
+  assert.match(knownSource, /value=\{knownVintageDraft\.drinkEnd\}/);
+  assert.match(addSource, /knownVintageId:\s*selected\.vintageId/);
+  assert.match(addSource, /vintage:\s*knownVintageDraft\.vintage/);
+  assert.match(addSource, /drinkStart:\s*knownVintageDraft\.drinkStart/);
+  assert.match(addSource, /drinkEnd:\s*knownVintageDraft\.drinkEnd/);
+});
+
+test("copies the selected vintage Vinmonopolet link with accessible feedback", async () => {
+  const source = await readFile(new URL("../app/WineScanDialog.tsx", import.meta.url), "utf8");
+  const copyStart = source.indexOf("const copyKnownVinmonopoletUrl");
+  const copyEnd = source.indexOf("const returnToVinmonopoletEntry", copyStart);
+  const copySource = source.slice(copyStart, copyEnd);
+  const knownStart = source.indexOf('{mode === "known"');
+  const knownEnd = source.indexOf('{mode === "labels"', knownStart);
+  const knownSource = source.slice(knownStart, knownEnd);
+
+  assert.match(copySource, /navigator\.clipboard\?\.writeText/);
+  assert.match(copySource, /navigator\.clipboard\.writeText\(url\)/);
+  assert.match(knownSource, /selectedKnownVinmonopoletUrl &&/);
+  assert.match(knownSource, /Kopier Vinmonopolet-lenke/);
+  assert.match(knownSource, /aria-live="polite"/);
+  assert.match(knownSource, /Vinmonopolet-lenken er kopiert/);
+});
+
+test("prefills and freshly imports a newer vintage while retaining the barcode", async () => {
+  const source = await readFile(new URL("../app/WineScanDialog.tsx", import.meta.url), "utf8");
+  const newerStart = source.indexOf("const openNewerVintage");
+  const newerEnd = source.indexOf("const copyKnownVinmonopoletUrl", newerStart);
+  const newerSource = source.slice(newerStart, newerEnd);
+  const identifyStart = source.indexOf("const identifyVinmonopoletUrl");
+  const identifyEnd = source.indexOf("const pasteVinmonopoletUrl", identifyStart);
+  const identifySource = source.slice(identifyStart, identifyEnd);
+  const chooseStart = source.indexOf("const chooseCandidate");
+  const chooseEnd = source.indexOf("const submitManual", chooseStart);
+  const chooseSource = source.slice(chooseStart, chooseEnd);
+  const knownStart = source.indexOf('{mode === "known"');
+  const knownEnd = source.indexOf('{mode === "labels"', knownStart);
+  const knownSource = source.slice(knownStart, knownEnd);
+
+  assert.match(newerSource, /newestVintageVinmonopoletUrl\(known\?\.vintages \?\? \[\]\)/);
+  assert.match(newerSource, /setVinmonopoletUrl\(inheritedUrl \?\? ""\)/);
+  assert.match(knownSource, /Legg til nyere årgang/);
+  assert.match(knownSource, /onPaste=\{handleVinmonopoletPaste\}/);
+  assert.match(knownSource, /disabled=\{busy \|\| vinmonopoletPasteBusy \|\| !newerVinmonopoletUrlIsValid\}/);
+  assert.match(knownSource, /identifyVinmonopoletUrl\(vinmonopoletUrl, true\)/);
+  assert.match(identifySource, /\.\.\.\(code \? \{ barcode: code \} : \{\}\)/);
+  assert.match(identifySource, /\.\.\.\(forceRefresh \? \{ forceRefresh: true \} : \{\}\)/);
+  assert.match(chooseSource, /purchaseDate:\s*knownPurchase\.purchaseDate/);
+  assert.match(chooseSource, /purchasePrice:\s*knownPurchase\.purchasePrice \|\| candidateForm\.purchasePrice/);
+  assert.match(knownSource, /id="newer-vintage-url-local-error"/);
+  assert.match(knownSource, /newer-vintage-url-local-error/);
 });

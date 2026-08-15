@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   groupConfirmedWineSources,
+  vinmonopoletUrlForVintage,
   wineSourcesForVintage,
   type ConfirmedWineSourceRow,
 } from "../lib/wine-sources";
@@ -111,4 +112,66 @@ test("adds the legacy single URL only when no equivalent saved source exists", (
     }],
   );
   assert.deepEqual(wineSourcesForVintage(grouped, "vintage-without-analysis", "javascript:alert(1)"), []);
+});
+
+test("selects a valid per-vintage Vinmonopolet URL with confirmed primary-source precedence", () => {
+  const primaryUrl = "https://www.vinmonopolet.no/Land/Frankrike/Burgund/Primarvin/p/12345601?query=ignored";
+  const grouped = groupConfirmedWineSources([
+    row({
+      sourceId: "merchant-source",
+      url: "https://www.vinmonopolet.no/Land/Frankrike/Burgund/Forhandlervin/p/23456701",
+      candidatePayloadJson: JSON.stringify({
+        fieldClaims: [{ origin: "external", sourceIds: ["merchant-source", "vinmonopolet_primary"] }],
+      }),
+    }),
+    row({
+      sourceId: "vinmonopolet_primary",
+      url: primaryUrl,
+      candidatePayloadJson: JSON.stringify({
+        fieldClaims: [{ origin: "external", sourceIds: ["merchant-source", "vinmonopolet_primary"] }],
+      }),
+    }),
+  ]);
+
+  assert.equal(
+    vinmonopoletUrlForVintage(grouped, "vintage-1", "https://www.vinmonopolet.no/Land/Legacy/p/34567801"),
+    "https://www.vinmonopolet.no/Land/Frankrike/Burgund/Primarvin/p/12345601",
+  );
+});
+
+test("uses another confirmed Vinmonopolet product URL and only then a valid legacy URL", () => {
+  const confirmedUrl = "https://vinmonopolet.no/Land/Italia/Piemonte/Testvin/p/45678901/";
+  const grouped = groupConfirmedWineSources([
+    row({
+      sourceId: "vinmonopolet_primary",
+      url: "https://example.com/not-vinmonopolet",
+      candidatePayloadJson: JSON.stringify({
+        fieldClaims: [{ origin: "external", sourceIds: ["vinmonopolet_primary", "source-2"] }],
+      }),
+    }),
+    row({
+      sourceId: "source-2",
+      url: confirmedUrl,
+      candidatePayloadJson: JSON.stringify({
+        fieldClaims: [{ origin: "external", sourceIds: ["vinmonopolet_primary", "source-2"] }],
+      }),
+    }),
+  ]);
+
+  assert.equal(
+    vinmonopoletUrlForVintage(grouped, "vintage-1", "https://www.vinmonopolet.no/Land/Legacy/p/56789001"),
+    "https://www.vinmonopolet.no/Land/Italia/Piemonte/Testvin/p/45678901",
+  );
+  assert.equal(
+    vinmonopoletUrlForVintage(
+      new Map(),
+      "vintage-without-confirmation",
+      "https://vinmonopolet.no/Land/Spania/Rioja/Legacy/p/56789001?foo=bar#details",
+    ),
+    "https://www.vinmonopolet.no/Land/Spania/Rioja/Legacy/p/56789001",
+  );
+  assert.equal(
+    vinmonopoletUrlForVintage(new Map(), "vintage-without-confirmation", "https://example.com/not-valid"),
+    null,
+  );
 });

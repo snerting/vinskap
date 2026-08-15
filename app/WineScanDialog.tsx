@@ -10,6 +10,7 @@ import {
   Check,
   ChevronRight,
   CircleCheck,
+  Copy,
   ClipboardPaste,
   ExternalLink,
   ImagePlus,
@@ -41,7 +42,11 @@ import type { WineCandidate, WineIdentification } from "@/lib/wine-identificatio
 import { FOOD_PAIRING_OPTIONS, SERVING_STYLE_COPY } from "@/lib/wine-profile";
 import { rankInventoryWineMatches } from "@/lib/inventory-wine-match";
 import { normalizeTagQuery, orderTagsForPicker, tagNamesMatch } from "@/lib/tag-management";
-import { extractVinmonopoletProductUrl, normalizeVinmonopoletProductUrl } from "@/lib/vinmonopolet-url";
+import {
+  extractVinmonopoletProductUrl,
+  newestVintageVinmonopoletUrl,
+  normalizeVinmonopoletProductUrl,
+} from "@/lib/vinmonopolet-url";
 import PurchaseFields, {
   defaultPurchaseDetails,
   purchaseDetailsError,
@@ -86,6 +91,9 @@ type KnownLookup = {
     drinkStart: string | null;
     drinkEnd: string | null;
     availableCount: number;
+    consumedCount: number;
+    latestAdded: string | null;
+    vinmonopoletUrl: string | null;
   }>;
 };
 type ProductSuggestion = {
@@ -153,6 +161,12 @@ type WineForm = PurchaseDetails & {
   grapes: string;
   vintage: string;
   count: number;
+  drinkStart: string;
+  drinkEnd: string;
+};
+
+type KnownVintageDraft = {
+  vintage: string;
   drinkStart: string;
   drinkEnd: string;
 };
@@ -310,6 +324,14 @@ function formFromProduct(product: ProductSuggestion): WineForm {
   return { ...emptyForm(), name: product.name, producer: product.producer, wineType: product.wineType, country: product.country, region: product.region, grapes: product.grapes.join(", ") };
 }
 
+function draftFromKnownVintage(vintage: KnownLookup["vintages"][number] | undefined): KnownVintageDraft {
+  return {
+    vintage: vintage?.vintage ?? "",
+    drinkStart: vintage?.drinkStart?.slice(0, 7) ?? "",
+    drinkEnd: vintage?.drinkEnd?.slice(0, 7) ?? "",
+  };
+}
+
 function identificationFields(form: WineForm): string {
   return JSON.stringify({
     name: form.name,
@@ -448,6 +470,7 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const controlsRef = useRef<IScannerControls | null>(null);
   const capturedRef = useRef<CapturedImage[]>([]);
+  const knownLinkCopyResetRef = useRef<number | null>(null);
   const [mode, setMode] = useState<"intent" | "method" | "camera" | "manual" | "lookup" | "known" | "vinmonopolet" | "vinmonopoletError" | "labels" | "analysis" | "candidates" | "inventory" | "outcome" | "form" | "error">("intent");
   const [intent, setIntent] = useState<ScanIntent | null>(null);
   const [code, setCode] = useState("");
@@ -460,6 +483,10 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
   const [message, setMessage] = useState("");
   const [known, setKnown] = useState<KnownLookup | null>(null);
   const [selectedVintage, setSelectedVintage] = useState("");
+  const [knownVintageDraft, setKnownVintageDraft] = useState<KnownVintageDraft>(() => draftFromKnownVintage(undefined));
+  const [knownVintageError, setKnownVintageError] = useState("");
+  const [showNewerVintage, setShowNewerVintage] = useState(false);
+  const [knownLinkCopyStatus, setKnownLinkCopyStatus] = useState<"idle" | "copied" | "error">("idle");
   const [productSuggestion, setProductSuggestion] = useState<ProductSuggestion | null>(null);
   const [productCache, setProductCache] = useState<ProductCacheDetails | null>(null);
   const [cacheVoteBusy, setCacheVoteBusy] = useState(false);
@@ -496,6 +523,7 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
   }, [mode]);
   useEffect(() => () => {
     stopCamera();
+    if (knownLinkCopyResetRef.current !== null) window.clearTimeout(knownLinkCopyResetRef.current);
     capturedRef.current.forEach((image) => {
       URL.revokeObjectURL(image.previewUrl);
       if (image.uploaded) {
@@ -522,6 +550,10 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
     clearVinmonopoletInputFeedback();
     setIdentificationOrigin("labels");
     setKnown(null);
+    setKnownVintageDraft(draftFromKnownVintage(undefined));
+    setKnownVintageError("");
+    setShowNewerVintage(false);
+    setKnownLinkCopyStatus("idle");
     setProductSuggestion(null);
     setProductCache(null);
     setCacheVoteMessage("");
@@ -545,6 +577,7 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
     setVinmonopoletUrl("");
     clearVinmonopoletInputFeedback();
     setIdentificationOrigin("labels");
+    setShowNewerVintage(false);
     setMessage("");
     setMode("labels");
   };
@@ -554,6 +587,7 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
     setVinmonopoletUrl("");
     clearVinmonopoletInputFeedback();
     setIdentificationOrigin("labels");
+    setShowNewerVintage(false);
     setMessage(code
       ? productSuggestion
         ? "Vi beholder strekkoden og opplysningene vi allerede fant. Ta etikettbilder for å finne riktig vin og årgang."
@@ -566,6 +600,7 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
     setVinmonopoletUrl("");
     clearVinmonopoletInputFeedback();
     setIdentificationOrigin("vinmonopolet");
+    setShowNewerVintage(false);
     setMessage("");
     setMode("vinmonopolet");
   };
@@ -613,6 +648,10 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
           ? result.vintages.find((vintage) => vintage.availableCount > 0)
           : result.vintages[0];
         setSelectedVintage(firstVintage?.vintageId ?? "");
+        setKnownVintageDraft(draftFromKnownVintage(firstVintage));
+        setKnownVintageError("");
+        setShowNewerVintage(false);
+        setKnownLinkCopyStatus("idle");
         setKnownPurchase(defaultPurchaseDetails());
         setPurchaseError(null);
         setMode("known");
@@ -673,12 +712,50 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
     if (code.trim()) void lookup(code.trim());
   };
 
-  const identifyVinmonopoletUrl = async (rawUrl: string) => {
+  const chooseKnownVintage = (vintage: KnownLookup["vintages"][number]) => {
+    setSelectedVintage(vintage.vintageId);
+    setKnownVintageDraft(draftFromKnownVintage(vintage));
+    setKnownVintageError("");
+    setKnownLinkCopyStatus("idle");
+    setSelectedTagIds([]);
+    setNewTagNames([]);
+  };
+
+  const openNewerVintage = () => {
+    const inheritedUrl = newestVintageVinmonopoletUrl(known?.vintages ?? []);
+    setVinmonopoletUrl(inheritedUrl ?? "");
+    clearVinmonopoletInputFeedback();
+    setIdentificationOrigin("vinmonopolet");
+    setShowNewerVintage(true);
+    setMessage("");
+  };
+
+  const copyKnownVinmonopoletUrl = async (url: string) => {
+    if (knownLinkCopyResetRef.current !== null) window.clearTimeout(knownLinkCopyResetRef.current);
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard API unavailable");
+      await navigator.clipboard.writeText(url);
+      setKnownLinkCopyStatus("copied");
+    } catch {
+      setKnownLinkCopyStatus("error");
+    }
+    knownLinkCopyResetRef.current = window.setTimeout(() => {
+      setKnownLinkCopyStatus("idle");
+      knownLinkCopyResetRef.current = null;
+    }, 1800);
+  };
+
+  const returnToVinmonopoletEntry = () => {
+    setMessage("");
+    setMode(showNewerVintage ? "known" : "vinmonopolet");
+  };
+
+  const identifyVinmonopoletUrl = async (rawUrl: string, forceRefresh = false) => {
     const url = normalizeVinmonopoletProductUrl(rawUrl);
     if (!url) {
       setVinmonopoletInputError("Legg inn en gyldig produktside fra Vinmonopolet.");
       setVinmonopoletClipboardStatus("");
-      setMode("vinmonopolet");
+      setMode(showNewerVintage ? "known" : "vinmonopolet");
       return;
     }
     stopCamera();
@@ -705,7 +782,12 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
       }>(await fetch("/api/wine-identification", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cellarId, ...(code ? { barcode: code } : {}), vinmonopoletUrl: url }),
+        body: JSON.stringify({
+          cellarId,
+          ...(code ? { barcode: code } : {}),
+          vinmonopoletUrl: url,
+          ...(forceRefresh ? { forceRefresh: true } : {}),
+        }),
       }));
       setVinmonopoletUrl(result.vinmonopoletUrl ?? result.normalizedUrl ?? result.sourceUrl ?? url);
       showIdentification(result.runId, result.identification, "vinmonopolet");
@@ -766,6 +848,18 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
     if (!known) return;
     const selected = known.vintages.find((vintage) => vintage.vintageId === selectedVintage);
     if (!selected) return;
+    if (!knownVintageDraft.vintage.trim()) {
+      setKnownVintageError("Oppgi riktig årgang før du legger til flasken.");
+      return;
+    }
+    if (
+      (knownVintageDraft.drinkStart && !knownVintageDraft.drinkEnd)
+      || (!knownVintageDraft.drinkStart && knownVintageDraft.drinkEnd)
+      || (knownVintageDraft.drinkStart && knownVintageDraft.drinkEnd && knownVintageDraft.drinkStart > knownVintageDraft.drinkEnd)
+    ) {
+      setKnownVintageError("Drikkeperioden må ha gyldig start og slutt.");
+      return;
+    }
     const validationError = purchaseDetailsError(knownPurchase);
     if (validationError) {
       setPurchaseError(validationError);
@@ -776,14 +870,19 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
       await action({
         action: "addWine",
         ...known.product,
-        vintage: selected.vintage,
+        knownVintageId: selected.vintageId,
+        vintage: knownVintageDraft.vintage,
+        drinkStart: knownVintageDraft.drinkStart,
+        drinkEnd: knownVintageDraft.drinkEnd,
         count: 1,
         ...knownPurchase,
-        tagIds: selectedTagIds,
+        tagIds: [...new Set([...(selectedKnownWine?.tagIds ?? []), ...selectedTagIds])],
         newTagNames,
       });
       await refresh(true);
       close();
+    } catch (error) {
+      setKnownVintageError(error instanceof Error ? error.message : "Flasken kunne ikke legges til.");
     } finally { setBusy(false); }
   };
 
@@ -882,10 +981,21 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
   };
 
   const chooseCandidate = (candidate: WineCandidate) => {
-    const next = formFromCandidate(candidate, identificationOrigin === "vinmonopolet");
+    const candidateForm = formFromCandidate(candidate, identificationOrigin === "vinmonopolet");
+    const next = known && showNewerVintage ? {
+      ...candidateForm,
+      name: known.product.name,
+      producer: known.product.producer ?? "",
+      wineType: known.product.wineType,
+      country: known.product.country ?? "",
+      region: known.product.region ?? "",
+      grapes: known.product.grapes.join(", "),
+      purchaseDate: knownPurchase.purchaseDate,
+      purchasePrice: knownPurchase.purchasePrice || candidateForm.purchasePrice,
+    } : candidateForm;
     setSelectedCandidate(candidate);
     setForm(next);
-    setCandidateBaseline(next);
+    setCandidateBaseline(candidateForm);
     setPurchaseError(null);
     setMode("form");
   };
@@ -1022,6 +1132,9 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
   ));
   const selectedKnown = known?.vintages.find((vintage) => vintage.vintageId === selectedVintage);
   const selectedKnownWine = selectedKnown ? wines.find((wine) => wine.vintageId === selectedKnown.vintageId) : null;
+  const selectedKnownVinmonopoletUrl = normalizeVinmonopoletProductUrl(selectedKnown?.vinmonopoletUrl);
+  const newerVinmonopoletUrlIsValid = normalizeVinmonopoletProductUrl(vinmonopoletUrl) !== null;
+  const newerVinmonopoletLocalError = Boolean(vinmonopoletUrl.trim() && !newerVinmonopoletUrlIsValid && !vinmonopoletInputError);
   const cacheNeedsVerification = Boolean(
     productSuggestion
     && !selectedCandidate
@@ -1077,7 +1190,7 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
 
       {mode === "vinmonopolet" && <><ScanProgress active="url" intent="add" origin="vinmonopolet" /><form className="scan-step vinmonopolet-url-step" noValidate onSubmit={vinmonopoletSubmit}><button className="back-button" type="button" onClick={() => code ? returnToLabelPhotos() : setMode("method")}><ArrowLeft /> {code ? "Tilbake til etikettbilder" : "Tilbake til valg"}</button><div className="step-icon"><Link2 aria-hidden="true" /></div><span className="eyebrow">Vinmonopolet-lenke</span><h3>Lim inn lenken til vinen</h3><p>Vi bruker produktsiden som hovedkilde og søker etter utfyllende informasjon på nettet.</p>{linkedBarcodeReadout}<div className="vinmonopolet-url-field"><label htmlFor="vinmonopolet-url">Lenke til produktsiden</label><div className="vinmonopolet-url-input-row"><input id="vinmonopolet-url" type="url" inputMode="url" autoComplete="url" required value={vinmonopoletUrl} aria-invalid={Boolean(vinmonopoletInputError)} aria-describedby={`vinmonopolet-url-help${vinmonopoletInputError ? " vinmonopolet-url-error" : ""}${vinmonopoletClipboardStatus ? " vinmonopolet-url-status" : ""}`} onPaste={handleVinmonopoletPaste} onChange={(event) => { setVinmonopoletUrl(event.target.value); clearVinmonopoletInputFeedback(); }} placeholder="https://www.vinmonopolet.no/.../p/11750201" /><button type="button" disabled={vinmonopoletPasteBusy} onClick={() => void pasteVinmonopoletUrl()} aria-label="Lim inn Vinmonopolet-lenke fra utklippstavlen" title="Lim inn fra utklippstavlen">{vinmonopoletPasteBusy ? <LoaderCircle className="spin" aria-hidden="true" /> : <ClipboardPaste aria-hidden="true" />}</button></div><small className="vinmonopolet-url-help" id="vinmonopolet-url-help">Bruk en full produktlenke fra vinmonopolet.no. Tekst rundt lenken fjernes automatisk når du bruker innlimingsknappen.</small>{vinmonopoletInputError && <small className="form-error vinmonopolet-url-error" id="vinmonopolet-url-error" role="alert"><AlertTriangle aria-hidden="true" />{vinmonopoletInputError}</small>}{vinmonopoletClipboardStatus && <small className="vinmonopolet-url-help vinmonopolet-url-status" id="vinmonopolet-url-status" role="status">{vinmonopoletClipboardStatus}</small>}<span className="sr-only" role="status" aria-live="polite">{vinmonopoletClipboardStatus}</span></div><button className="primary-button" disabled={!vinmonopoletUrl.trim() || vinmonopoletPasteBusy}>Finn vinen <ChevronRight /></button></form></>}
 
-      {mode === "vinmonopoletError" && <><ScanProgress active="url" intent="add" origin="vinmonopolet" /><div className="scan-step vinmonopolet-error-step"><button className="back-button" type="button" onClick={() => { setMessage(""); setMode("vinmonopolet"); }}><ArrowLeft /> Endre lenken</button><div className="step-icon step-icon--warning"><AlertTriangle aria-hidden="true" /></div><span className="eyebrow">Vinmonopolet-lenke</span><h3>Vi fant ikke den angitte siden</h3><p role="alert">{message || "Kontroller lenken og prøv igjen, eller bruk etikettbilder for å identifisere vinen."}</p>{linkedBarcodeReadout}{vinmonopoletReadout}<div className="button-row vinmonopolet-error-actions"><button className="primary-button" type="button" disabled={busy || !vinmonopoletUrl} onClick={() => void identifyVinmonopoletUrl(vinmonopoletUrl)}><RotateCcw /> Prøv lenken på nytt</button><button className="secondary-button" type="button" disabled={busy} onClick={returnToLabelPhotos}><Camera /> Bruk etikettbilder</button></div></div></>}
+      {mode === "vinmonopoletError" && <><ScanProgress active="url" intent="add" origin="vinmonopolet" /><div className="scan-step vinmonopolet-error-step"><button className="back-button" type="button" onClick={returnToVinmonopoletEntry}><ArrowLeft /> Endre lenken</button><div className="step-icon step-icon--warning"><AlertTriangle aria-hidden="true" /></div><span className="eyebrow">Vinmonopolet-lenke</span><h3>Vi fant ikke den angitte siden</h3><p role="alert">{message || "Kontroller lenken og prøv igjen, eller bruk etikettbilder for å identifisere vinen."}</p>{linkedBarcodeReadout}{vinmonopoletReadout}<div className="button-row vinmonopolet-error-actions"><button className="primary-button" type="button" disabled={busy || !vinmonopoletUrl} onClick={() => void identifyVinmonopoletUrl(vinmonopoletUrl, showNewerVintage)}><RotateCcw /> Prøv lenken på nytt</button><button className="secondary-button" type="button" disabled={busy} onClick={returnToLabelPhotos}><Camera /> Bruk etikettbilder</button></div></div></>}
 
       {mode === "camera" && <><ScanProgress active={scanIntent === "out" ? "find" : "barcode"} intent={scanIntent} /><div className="camera-view"><video ref={videoRef} muted playsInline aria-label="Kamerabilde for strekkodeskanning" /><button className="camera-back-button" type="button" onClick={() => { stopCamera(); setMode("method"); }}><ArrowLeft /> Bytt måte</button><div className="scan-frame"><span /><span /><span /><span /></div><div className="camera-copy"><b>Hold strekkoden innenfor rammen</b><small>{scanIntent === "out" ? "Vi finner flasken i vinskapet ditt." : "Vi finner vinen og hjelper deg å legge den til."}</small></div><button className="camera-manual" type="button" onClick={() => { stopCamera(); setMode("manual"); }}><Keyboard /> Skriv inn koden</button></div></>}
 
@@ -1092,9 +1205,21 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
         {codeReadout}
         <fieldset className="vintage-picker"><legend>Velg riktig årgang</legend>{known.vintages.map((vintage) => {
           const unavailable = scanIntent === "out" && vintage.availableCount < 1;
-          return <label key={vintage.vintageId} className={`${selectedVintage === vintage.vintageId ? "selected" : ""} ${unavailable ? "disabled" : ""}`} aria-label={`Velg årgang ${vintage.vintage}`}><input type="radio" name="known-vintage" checked={selectedVintage === vintage.vintageId} disabled={unavailable} onChange={() => { setSelectedVintage(vintage.vintageId); setSelectedTagIds([]); setNewTagNames([]); }} /><span><b>{vintage.vintage}</b><small>{vintage.availableCount} på lager · {vintage.drinkEnd ? `drikk innen ${vintage.drinkEnd.slice(0, 4)}` : "ukjent drikkeperiode"}</small></span></label>;
+          const inventoryCopy = `${vintage.availableCount} på lager${vintage.consumedCount ? ` · ${vintage.consumedCount} drukket` : ""}`;
+          return <label key={vintage.vintageId} className={`${selectedVintage === vintage.vintageId ? "selected" : ""} ${unavailable ? "disabled" : ""}`} aria-label={`Velg årgang ${vintage.vintage}`}><input type="radio" name="known-vintage" checked={selectedVintage === vintage.vintageId} disabled={unavailable} onChange={() => chooseKnownVintage(vintage)} /><span><b>{vintage.vintage}</b><small>{inventoryCopy} · {vintage.drinkEnd ? `drikk innen ${vintage.drinkEnd.slice(0, 4)}` : "ukjent drikkeperiode"}</small></span></label>;
         })}</fieldset>
         {scanIntent === "add" ? <>
+          {selectedKnown && <section className="known-vintage-review" aria-labelledby="known-vintage-review-title">
+            <div className="known-vintage-review__heading"><b id="known-vintage-review-title">Kontroller årgang og drikkeperiode</b><p>Sjekk opplysningene mot flasken før du legger den til.</p></div>
+            <div className="known-vintage-review__fields">
+              <label>Årgang<input value={knownVintageDraft.vintage} onChange={(event) => { setKnownVintageDraft((current) => ({ ...current, vintage: event.target.value.replace(/[^\dA-Za-zæøåÆØÅ.]/g, "").slice(0, 7) })); setKnownVintageError(""); }} /></label>
+              <label>Drikk fra<input type="month" value={knownVintageDraft.drinkStart} onChange={(event) => { setKnownVintageDraft((current) => ({ ...current, drinkStart: event.target.value })); setKnownVintageError(""); }} /></label>
+              <label>Drikk til<input type="month" value={knownVintageDraft.drinkEnd} onChange={(event) => { setKnownVintageDraft((current) => ({ ...current, drinkEnd: event.target.value })); setKnownVintageError(""); }} /></label>
+            </div>
+            {selectedKnownVinmonopoletUrl && <button className={`secondary-button known-link-copy ${knownLinkCopyStatus === "copied" ? "is-copied" : knownLinkCopyStatus === "error" ? "is-error" : ""}`} type="button" onClick={() => void copyKnownVinmonopoletUrl(selectedKnownVinmonopoletUrl)}>{knownLinkCopyStatus === "copied" ? <Check aria-hidden="true" /> : knownLinkCopyStatus === "error" ? <AlertTriangle aria-hidden="true" /> : <Copy aria-hidden="true" />}{knownLinkCopyStatus === "copied" ? "Vinmonopolet-lenken er kopiert" : knownLinkCopyStatus === "error" ? "Prøv å kopiere igjen" : "Kopier Vinmonopolet-lenke"}</button>}
+            <span className="sr-only" role="status" aria-live="polite">{knownLinkCopyStatus === "copied" ? "Vinmonopolet-lenken er kopiert." : knownLinkCopyStatus === "error" ? "Vinmonopolet-lenken kunne ikke kopieres. Prøv igjen." : ""}</span>
+            {knownVintageError && <p className="form-error known-vintage-review__error" role="alert"><AlertTriangle aria-hidden="true" />{knownVintageError}</p>}
+          </section>}
           <PurchaseFields
             {...knownPurchase}
             compact
@@ -1111,8 +1236,19 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
             onNewTagNamesChange={setNewTagNames}
           />
           <div className="known-actions known-actions--single"><button className="primary-button" type="button" disabled={busy || !selectedKnown} onClick={() => void addKnown()}><Plus /> Legg til flaske</button><button className="text-button" type="button" disabled={!selectedKnownWine} onClick={() => selectedKnown && onOpenWine(selectedKnown.vintageId)}>Se detaljer</button></div>
-        </> : <div className="known-actions known-actions--single"><button className="primary-button" type="button" disabled={!selectedKnownWine || !selectedKnown?.availableCount} onClick={() => selectedKnownWine && chooseOutWine(selectedKnownWine)}><ChevronRight /> Fortsett med denne flasken</button><button className="text-button" type="button" disabled={!selectedKnownWine} onClick={() => selectedKnown && onOpenWine(selectedKnown.vintageId)}>Se detaljer</button></div>}
-        <div className="different-vintage"><b>Finner du ikke riktig årgang?</b><p>{scanIntent === "out" ? "Ta bilde av etiketten eller velg flasken fra vinskapet." : "Ta bilder av etiketten, så hjelper vi deg videre."}</p><div className="button-row"><button className="secondary-button" type="button" onClick={scanIntent === "out" ? chooseLabelPhoto : () => setMode("labels")}><Camera /> {scanIntent === "out" ? "Ta etikettbilde" : "Ta etikettbilder"}</button>{scanIntent === "out" && <button className="text-button" type="button" onClick={openInventory}>Velg fra vinskapet</button>}</div></div>
+          <div className={`different-vintage ${showNewerVintage ? "different-vintage--open" : ""}`}>
+            <b>Har du en nyere årgang?</b>
+            <p>Hent oppdaterte opplysninger fra Vinmonopolet, eller bruk etikettbilder.</p>
+            {!showNewerVintage ? <div className="button-row"><button className="secondary-button" type="button" onClick={openNewerVintage}><Link2 /> Legg til nyere årgang</button><button className="text-button" type="button" onClick={() => { setShowNewerVintage(false); setMode("labels"); }}><Camera /> Bruk etikettbilder</button></div> : <form className="newer-vintage-link" noValidate onSubmit={(event) => { event.preventDefault(); void identifyVinmonopoletUrl(vinmonopoletUrl, true); }}>
+              <div className="newer-vintage-link__heading"><span className="eyebrow">Nyere årgang</span><b>Hent opplysninger for årgangen</b><small>Kontroller den forhåndsutfylte lenken, eller lim inn en annen.</small></div>
+              <div className="vinmonopolet-url-field"><label htmlFor="newer-vintage-url">Lenke til produktsiden</label><div className="vinmonopolet-url-input-row"><input id="newer-vintage-url" type="url" inputMode="url" autoComplete="url" required value={vinmonopoletUrl} aria-invalid={newerVinmonopoletLocalError || Boolean(vinmonopoletInputError)} aria-describedby={`newer-vintage-url-help${newerVinmonopoletLocalError ? " newer-vintage-url-local-error" : ""}${vinmonopoletInputError ? " newer-vintage-url-error" : ""}${vinmonopoletClipboardStatus ? " newer-vintage-url-status" : ""}`} onPaste={handleVinmonopoletPaste} onChange={(event) => { setVinmonopoletUrl(event.target.value); clearVinmonopoletInputFeedback(); }} placeholder="https://www.vinmonopolet.no/.../p/11750201" /><button type="button" disabled={vinmonopoletPasteBusy} onClick={() => void pasteVinmonopoletUrl()} aria-label="Lim inn Vinmonopolet-lenke fra utklippstavlen" title="Lim inn fra utklippstavlen">{vinmonopoletPasteBusy ? <LoaderCircle className="spin" aria-hidden="true" /> : <ClipboardPaste aria-hidden="true" />}</button></div><small className="vinmonopolet-url-help" id="newer-vintage-url-help">Bruk en full produktlenke fra vinmonopolet.no.</small>{newerVinmonopoletLocalError && <small className="form-error vinmonopolet-url-error" id="newer-vintage-url-local-error" role="alert"><AlertTriangle aria-hidden="true" />Legg inn en gyldig produktside fra Vinmonopolet.</small>}{vinmonopoletInputError && <small className="form-error vinmonopolet-url-error" id="newer-vintage-url-error" role="alert"><AlertTriangle aria-hidden="true" />{vinmonopoletInputError}</small>}{vinmonopoletClipboardStatus && <small className="vinmonopolet-url-help vinmonopolet-url-status" id="newer-vintage-url-status" role="status">{vinmonopoletClipboardStatus}</small>}<span className="sr-only" role="status" aria-live="polite">{vinmonopoletClipboardStatus}</span></div>
+              <div className="button-row"><button className="primary-button" disabled={busy || vinmonopoletPasteBusy || !newerVinmonopoletUrlIsValid}>{busy ? <LoaderCircle className="spin" aria-hidden="true" /> : <Link2 aria-hidden="true" />} Hent opplysninger for årgangen</button><button className="text-button" type="button" onClick={() => { setShowNewerVintage(false); clearVinmonopoletInputFeedback(); }}>Avbryt</button></div>
+            </form>}
+          </div>
+        </> : <>
+          <div className="known-actions known-actions--single"><button className="primary-button" type="button" disabled={!selectedKnownWine || !selectedKnown?.availableCount} onClick={() => selectedKnownWine && chooseOutWine(selectedKnownWine)}><ChevronRight /> Fortsett med denne flasken</button><button className="text-button" type="button" disabled={!selectedKnownWine} onClick={() => selectedKnown && onOpenWine(selectedKnown.vintageId)}>Se detaljer</button></div>
+          <div className="different-vintage"><b>Finner du ikke riktig årgang?</b><p>Ta bilde av etiketten eller velg flasken fra vinskapet.</p><div className="button-row"><button className="secondary-button" type="button" onClick={chooseLabelPhoto}><Camera /> Ta etikettbilde</button><button className="text-button" type="button" onClick={openInventory}>Velg fra vinskapet</button></div></div>
+        </>}
       </div></>}
 
       {mode === "labels" && <><ScanProgress active={scanIntent === "out" ? "find" : !front ? "front" : !back ? "back" : "analysis"} intent={scanIntent} /><div className="label-capture"><header><span className="eyebrow">{scanIntent === "out" ? "Finn flasken uten strekkode" : "Etikettbilder"}</span><h3>{scanIntent === "out" ? "Ta bilde av frontetiketten" : "Ta bilde av begge etikettene"}</h3><p>{scanIntent === "out" ? "Få med navn, produsent og årgang. Du kan legge til flere bilder hvis noe er uklart." : "Hold flasken i godt lys, og få med hele etiketten."}</p></header>{message && <div className="inline-alert" role="status"><AlertTriangle aria-hidden="true" /><span>{message}</span></div>}{scanIntent === "add" && code && <section className="barcode-vinmonopolet-option" aria-label="Alternativ til etikettbilder"><div><Link2 aria-hidden="true" /><span><b>Har du lenken fra Vinmonopolet?</b><small>Vi beholder strekkoden <strong>{code}</strong> og bruker lenken som hovedkilde.</small></span></div><button className="secondary-button" type="button" onClick={chooseVinmonopoletFromLabels}><Link2 /> Bruk Vinmonopolet-lenke</button></section>}<div className={`label-grid ${scanIntent === "out" ? "label-grid--single" : ""}`}>{labelTypes.map((type) => {
@@ -1122,7 +1258,7 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
 
       {mode === "analysis" && <><ScanProgress active="analysis" intent={scanIntent} origin={identificationOrigin} /><div className="scan-step analysis-progress" role="status" aria-live="polite"><LoaderCircle className="spin" /><span className="eyebrow">{isVinmonopoletIdentification ? "Vinmonopolet-lenke" : scanIntent === "out" ? "Finner flasken" : "Finner vinen"}</span><h3>{isVinmonopoletIdentification ? "Vi finner vinopplysninger" : `Vi leser etiketten${scanIntent === "add" ? "e" : ""}`}</h3><p>{isVinmonopoletIdentification ? "Dette kan ta litt tid mens vi leser produktsiden og undersøker andre relevante kilder." : "Dette kan ta litt tid. Vi jobber videre med bildene dine."}</p><ul>{isVinmonopoletIdentification ? <><li><Check /> Vinmonopolet-lenken er klar</li><li className="analysis-progress__active"><LoaderCircle className="spin" /> Leser produktsiden og sammenligner med andre nettkilder</li></> : <><li><Check /> {scanIntent === "out" ? "Bildet er klart" : "Bildene er klare"}</li><li className="analysis-progress__active"><LoaderCircle className="spin" /> {scanIntent === "out" ? "Leser etiketten og leter i vinskapet" : "Leser etikettene og finner vinopplysninger"}</li></>}<li className="analysis-progress__activity" aria-hidden="true"><span className="analysis-progress__pulse" />Arbeider fortsatt · {analysisSeconds} {analysisSeconds === 1 ? "sekund" : "sekunder"}</li></ul></div></>}
 
-      {mode === "candidates" && identification && <><ScanProgress active="confirm" intent="add" origin={identificationOrigin} /><div className="candidate-results"><header><span className="eyebrow">{isVinmonopoletIdentification && identification.candidates.length ? "Funnet via Vinmonopolet" : identification.status === "ambiguous" ? "Flere forslag" : identification.candidates.length ? "Forslag" : "Ikke funnet"}</span><h3>{identification.candidates.length ? "Er dette riktig vin?" : "Vi klarte ikke å finne vinen"}</h3><p>{isVinmonopoletIdentification && identification.candidates.length ? "Sjekk navn og årgang før du fortsetter." : identification.candidates.length ? (identification.status === "ambiguous" ? "Velg det forslaget som stemmer best med flasken." : "Sjekk navn og årgang før du fortsetter.") : "Ta nye bilder eller registrer vinen manuelt."}</p></header>{identification.candidates.length > 0 && <div className="ai-generated-note" role="note"><Sparkles aria-hidden="true" /><span><b>AI-generert forslag</b><small>{isVinmonopoletIdentification ? "Vinmonopolet er brukt som hovedkilde. Andre nettsider kan ha supplert opplysninger som mangler." : "Opplysningene kan inneholde feil. Sammenlign dem med flasken før du velger."}</small></span></div>}{(identification.warnings.length > 0 || identification.missingInformation.length > 0) && identification.candidates.length > 0 && <div className="inline-alert"><AlertTriangle /><span>Noen opplysninger mangler eller er usikre. Sjekk detaljene før du fortsetter.</span></div>}{identification.candidates.map((candidate) => <CandidateCard key={candidate.candidateId} candidate={candidate} identification={identification} onChoose={() => chooseCandidate(candidate)} />)}<div className="candidate-actions">{isVinmonopoletIdentification ? <>{identification.candidates.length === 0 && <button className="secondary-button" type="button" onClick={returnToLabelPhotos}><Camera /> Bruk etikettbilder</button>}<button className="text-button" type="button" onClick={() => { setMessage(""); setMode("vinmonopolet"); }}><Link2 /> Prøv en annen lenke</button></> : <><button className="secondary-button" type="button" onClick={() => setMode("labels")}><Camera /> Ta nye bilder</button><button className="text-button" type="button" onClick={openManual}>Registrer manuelt</button></>}</div></div></>}
+      {mode === "candidates" && identification && <><ScanProgress active="confirm" intent="add" origin={identificationOrigin} /><div className="candidate-results"><header><span className="eyebrow">{isVinmonopoletIdentification && identification.candidates.length ? "Funnet via Vinmonopolet" : identification.status === "ambiguous" ? "Flere forslag" : identification.candidates.length ? "Forslag" : "Ikke funnet"}</span><h3>{identification.candidates.length ? "Er dette riktig vin?" : "Vi klarte ikke å finne vinen"}</h3><p>{isVinmonopoletIdentification && identification.candidates.length ? "Sjekk navn, årgang og drikkeperiode før du fortsetter." : identification.candidates.length ? (identification.status === "ambiguous" ? "Velg det forslaget som stemmer best med flasken." : "Sjekk navn og årgang før du fortsetter.") : "Ta nye bilder eller registrer vinen manuelt."}</p></header>{identification.candidates.length > 0 && <div className="ai-generated-note" role="note"><Sparkles aria-hidden="true" /><span><b>AI-generert forslag</b><small>{isVinmonopoletIdentification ? "Vinmonopolet er brukt som hovedkilde. Andre nettsider kan ha supplert opplysninger som mangler." : "Opplysningene kan inneholde feil. Sammenlign dem med flasken før du velger."}</small></span></div>}{(identification.warnings.length > 0 || identification.missingInformation.length > 0) && identification.candidates.length > 0 && <div className="inline-alert"><AlertTriangle /><span>Noen opplysninger mangler eller er usikre. Sjekk detaljene før du fortsetter.</span></div>}{identification.candidates.map((candidate) => <CandidateCard key={candidate.candidateId} candidate={candidate} identification={identification} onChoose={() => chooseCandidate(candidate)} />)}<div className="candidate-actions">{isVinmonopoletIdentification ? <>{identification.candidates.length === 0 && <button className="secondary-button" type="button" onClick={returnToLabelPhotos}><Camera /> Bruk etikettbilder</button>}<button className="text-button" type="button" onClick={returnToVinmonopoletEntry}><Link2 /> Prøv en annen lenke</button></> : <><button className="secondary-button" type="button" onClick={() => setMode("labels")}><Camera /> Ta nye bilder</button><button className="text-button" type="button" onClick={openManual}>Registrer manuelt</button></>}</div></div></>}
 
       {mode === "inventory" && <><ScanProgress active="confirm" intent="out" /><div className="inventory-match-screen">
         <header><span className="eyebrow">Sjekk før du fortsetter</span><h3>{!showAllInventory && rankedInventory.length ? "Er dette flasken?" : "Velg flasken fra vinskapet"}</h3><p>{!showAllInventory && rankedInventory.length ? "Vi fant disse mulige treffene blant flaskene dine." : "Bare flasker som er på lager vises her."}</p></header>
@@ -1149,7 +1285,7 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
       </div></>}
 
       {mode === "form" && <>{(selectedCandidate || productSuggestion || captured.length > 0) && <ScanProgress active="confirm" intent="add" origin={identificationOrigin} />}<form className="scan-form identification-form" onSubmit={saveWine}>
-        <div className="identification-form__intro"><span className="eyebrow">{selectedCandidate || productSuggestion ? "Sjekk opplysningene" : "Legg til vin"}</span><h3>{selectedCandidate || productSuggestion ? "Stemmer dette?" : "Opplysninger om vinen"}</h3><p>{selectedCandidate || productSuggestion ? "Du kan endre det som ikke stemmer." : "Fyll inn det du vet. Du kan endre dette senere."}</p></div>
+        <div className="identification-form__intro"><span className="eyebrow">{selectedCandidate || productSuggestion ? "Sjekk opplysningene" : "Legg til vin"}</span><h3>{showNewerVintage && selectedCandidate ? "Kontroller den nye årgangen" : selectedCandidate || productSuggestion ? "Stemmer dette?" : "Opplysninger om vinen"}</h3><p>{showNewerVintage && selectedCandidate ? "Sjekk særlig årgang og drikkeperiode før du legger til flasken." : selectedCandidate || productSuggestion ? "Du kan endre det som ikke stemmer." : "Fyll inn det du vet. Du kan endre dette senere."}</p></div>
         {selectedCandidate && <div className="ai-generated-note" role="note"><Sparkles aria-hidden="true" /><span><b>AI-generert forslag</b><small>{isVinmonopoletIdentification ? "Vinmonopolet er brukt som hovedkilde. Kontroller opplysningene før du legger til vinen." : "Kontroller alle opplysningene mot etiketten. Tekst laget av AI vises på norsk, men kan fortsatt inneholde feil."}</small></span></div>}
         {isVinmonopoletIdentification && vinmonopoletReadout}
         {!selectedCandidate && productSuggestion && productCache && <div className="ai-generated-note" role="note"><Sparkles aria-hidden="true" /><span><b>{productCache.aiGenerated ? "Cachetreff utfylt med AI" : "Automatisk cachetreff"}</b><small>{productCache.aiGenerated && aiEnrichedLabels.length > 0 ? `AI fylte bare ut manglende felt: ${aiEnrichedLabels.join(", ")}. Eksisterende cachedata ble ikke endret.` : productCache.enrichmentAttempted ? "Vi søkte etter manglende opplysninger, men lot alle eksisterende cachedata stå urørt." : "Opplysningene kommer fra hurtiglageret og kan inneholde feil."}</small></span></div>}

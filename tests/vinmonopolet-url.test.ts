@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { extractVinmonopoletProductUrl, normalizeVinmonopoletProductUrl } from "../lib/vinmonopolet-url";
+import {
+  extractVinmonopoletProductUrl,
+  newestVintageVinmonopoletUrl,
+  normalizeVinmonopoletProductUrl,
+} from "../lib/vinmonopolet-url";
 
 const PRODUCT_URL = "https://www.vinmonopolet.no/Land/Norge/Vestland/Balholm-Sprudlande-Margaret/p/11750201";
 const OTHER_PRODUCT_URL = "https://www.vinmonopolet.no/Land/Frankrike/Burgund/Annen-vin/p/12345601";
@@ -106,4 +110,23 @@ test("handles empty, non-string and excessively large clipboard values safely", 
   for (const value of invalidValues) {
     assert.equal(extractVinmonopoletProductUrl(value), null, String(value).slice(0, 120));
   }
+});
+
+test("prefers the newest numeric vintage that has a valid Vinmonopolet link", () => {
+  assert.equal(newestVintageVinmonopoletUrl([
+    { vintage: "2021", vinmonopoletUrl: PRODUCT_URL, latestAdded: "2026-08-15" },
+    { vintage: "2024", vinmonopoletUrl: OTHER_PRODUCT_URL, latestAdded: "2026-01-01" },
+    { vintage: "2025", vinmonopoletUrl: "https://example.com/p/99999999", latestAdded: "2026-08-16" },
+    { vintage: "NV", vinmonopoletUrl: "https://www.vinmonopolet.no/p/7777701", latestAdded: "2026-08-17" },
+  ]), OTHER_PRODUCT_URL);
+});
+
+test("uses registration recency when linked vintages have no numeric year", () => {
+  assert.equal(newestVintageVinmonopoletUrl([
+    { vintage: "Ukjent", vinmonopoletUrl: PRODUCT_URL, latestAdded: "2026-02-01" },
+    { vintage: "NV", vinmonopoletUrl: OTHER_PRODUCT_URL, latestAdded: "2026-08-01" },
+  ]), OTHER_PRODUCT_URL);
+  assert.equal(newestVintageVinmonopoletUrl([
+    { vintage: "2024", vinmonopoletUrl: "javascript:alert(1)" },
+  ]), null);
 });

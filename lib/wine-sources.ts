@@ -1,3 +1,8 @@
+import {
+  VINMONOPOLET_PRIMARY_SOURCE_ID,
+  normalizeVinmonopoletProductUrl,
+} from "./vinmonopolet-url";
+
 export type WineSource = {
   sourceId: string;
   url: string;
@@ -136,4 +141,20 @@ export function wineSourcesForVintage(
     sourceType: "legacy",
   });
   return sources;
+}
+
+export function vinmonopoletUrlForVintage(
+  grouped: ReadonlyMap<string, readonly WineSource[]>,
+  vintageId: string,
+  legacySourceUrl: unknown,
+): string | null {
+  const sources = grouped.get(vintageId) ?? [];
+  const primarySources = sources.filter((source) => source.sourceId === VINMONOPOLET_PRIMARY_SOURCE_ID);
+
+  for (const source of [...primarySources, ...sources]) {
+    const normalized = normalizeVinmonopoletProductUrl(source.url);
+    if (normalized) return normalized;
+  }
+
+  return normalizeVinmonopoletProductUrl(legacySourceUrl);
 }

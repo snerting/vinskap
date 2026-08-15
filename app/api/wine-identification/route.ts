@@ -14,6 +14,11 @@ import {
   WINE_IDENTIFICATION_SCHEMA_VERSION,
   normalizeWineIdentification,
 } from "@/lib/wine-identification";
+import {
+  validateVinmonopoletForceRefresh,
+  vinmonopoletIdentificationRunMaterial,
+  vinmonopoletRefreshBucket,
+} from "@/lib/wine-identification-refresh";
 import { normalizeBarcode } from "@/lib/wine-logic";
 import { normalizeVinmonopoletProductUrl, vinmonopoletProductNumber } from "@/lib/vinmonopolet-url";
 
@@ -26,6 +31,7 @@ type Payload = {
   labelSessionId?: unknown;
   imageIds?: unknown;
   retainOverviewImage?: unknown;
+  forceRefresh?: unknown;
 };
 type ImageRow = {
   id: string;
@@ -127,6 +133,19 @@ export async function POST(request: Request) {
       return Response.json({ error: "Legg inn en gyldig produktside fra Vinmonopolet." }, { status: 400 });
     }
     const urlMode = Boolean(vinmonopoletUrl);
+    const refreshValidation = validateVinmonopoletForceRefresh(
+      body.forceRefresh,
+      Object.prototype.hasOwnProperty.call(body, "forceRefresh"),
+      vinmonopoletUrl,
+    );
+    if (!refreshValidation.ok) {
+      return Response.json({
+        error: refreshValidation.reason === "invalid_type"
+          ? "forceRefresh må være true eller false."
+          : "Ny analyse kan bare brukes med en gyldig Vinmonopolet-lenke.",
+      }, { status: 400 });
+    }
+    const forceRefresh = refreshValidation.forceRefresh;
     if (rawBarcode && !barcode) return Response.json({ error: "Strekkoden er ugyldig." }, { status: 400 });
     if (urlMode && (rawLabelSessionId || requestedImageIds.length > 0)) {
       return Response.json({ error: "Vinmonopolet-lenke kan ikke analyseres sammen med etikettbilder." }, { status: 400 });
@@ -172,16 +191,17 @@ export async function POST(request: Request) {
       }
     }
 
+    const refreshBucket = forceRefresh ? vinmonopoletRefreshBucket() : null;
     const imageSetMaterial = vinmonopoletUrl
-      ? `vinmonopolet:${vinmonopoletUrl}:barcode:${barcode ?? "none"}`
+      ? vinmonopoletIdentificationRunMaterial(vinmonopoletUrl, barcode, refreshBucket)
       : rows.map((image) => `${image.labelType}:${image.sha256}`).sort().join("|");
     const imageSetHash = await sha256Hex(new TextEncoder().encode(imageSetMaterial));
     let existing = await database.prepare(`SELECT id, status, response_json AS responseJson, model,
-      fallback_model AS fallbackModel, used_fallback AS usedFallback, created_at AS createdAt
-      FROM identification_runs WHERE cellar_id = ? AND barcode = ? AND image_set_hash = ?
-      AND prompt_version = ? AND schema_version = ? LIMIT 1`)
-      .bind(cellarId, imageLinkKey, imageSetHash, WINE_IDENTIFICATION_PROMPT_VERSION, WINE_IDENTIFICATION_SCHEMA_VERSION)
-      .first<ExistingRun>();
+        fallback_model AS fallbackModel, used_fallback AS usedFallback, created_at AS createdAt
+        FROM identification_runs WHERE cellar_id = ? AND barcode = ? AND image_set_hash = ?
+        AND prompt_version = ? AND schema_version = ? LIMIT 1`)
+        .bind(cellarId, imageLinkKey, imageSetHash, WINE_IDENTIFICATION_PROMPT_VERSION, WINE_IDENTIFICATION_SCHEMA_VERSION)
+        .first<ExistingRun>();
 
     if (existing?.status === "completed" && existing.responseJson) {
       const identification = await normalizeWineIdentification(JSON.parse(existing.responseJson));

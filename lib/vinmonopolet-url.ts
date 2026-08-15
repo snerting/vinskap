@@ -53,3 +53,38 @@ export function vinmonopoletProductNumber(value: unknown): string | null {
   const normalized = normalizeVinmonopoletProductUrl(value);
   return normalized?.match(PRODUCT_PATH_PATTERN)?.[1] ?? null;
 }
+
+export type VintageVinmonopoletLink = {
+  vintage: string;
+  vinmonopoletUrl: string | null;
+  latestAdded?: string | null;
+};
+
+function numericVintage(value: string): number | null {
+  return /^\d{4}$/.test(value.trim()) ? Number(value) : null;
+}
+
+/** Picks the newest linked vintage, with registration recency as the fallback for NV/unknown labels. */
+export function newestVintageVinmonopoletUrl(vintages: readonly VintageVinmonopoletLink[]): string | null {
+  const candidates = vintages.flatMap((vintage, index) => {
+    const url = normalizeVinmonopoletProductUrl(vintage.vinmonopoletUrl);
+    return url ? [{
+      url,
+      year: numericVintage(vintage.vintage),
+      latestAdded: vintage.latestAdded ?? "",
+      index,
+    }] : [];
+  });
+
+  candidates.sort((left, right) => {
+    if (left.year !== null || right.year !== null) {
+      if (left.year === null) return 1;
+      if (right.year === null) return -1;
+      if (left.year !== right.year) return right.year - left.year;
+    }
+    const recency = right.latestAdded.localeCompare(left.latestAdded);
+    return recency || left.index - right.index;
+  });
+
+  return candidates[0]?.url ?? null;
+}

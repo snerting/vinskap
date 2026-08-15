@@ -18,6 +18,16 @@ import {
   type ProductEnrichmentSource,
 } from "@/lib/openai-product-enrichment";
 import { sha256Hex } from "@/lib/label-image-security";
+import {
+  KNOWN_WINE_VINTAGES_SQL,
+  knownWineVintage,
+  type KnownWineVintageRow,
+} from "@/lib/known-wine-lookup";
+import {
+  CONFIRMED_WINE_SOURCES_SQL,
+  groupConfirmedWineSources,
+  type ConfirmedWineSourceRow,
+} from "@/lib/wine-sources";
 
 export const dynamic = "force-dynamic";
 
@@ -226,13 +236,13 @@ export async function GET(request: Request, context: { params: Promise<{ barcode
       .first<Record<string, unknown>>();
 
     if (product) {
-      const vintages = await database.prepare(`SELECT v.id AS vintageId, v.vintage_label AS vintage,
-        v.drink_start AS drinkStart, v.drink_end AS drinkEnd,
-        SUM(CASE WHEN b.status = 'available' THEN 1 ELSE 0 END) AS availableCount
-        FROM wine_vintages v LEFT JOIN bottles b ON b.vintage_id = v.id AND b.cellar_id = ?
-        WHERE v.product_id = ? GROUP BY v.id ORDER BY v.drink_end ASC, v.vintage_label DESC`)
-        .bind(cellarId, product.id)
-        .all<Record<string, unknown>>();
+      const [vintages, wineSources] = await database.batch([
+        database.prepare(KNOWN_WINE_VINTAGES_SQL).bind(cellarId, product.id),
+        database.prepare(CONFIRMED_WINE_SOURCES_SQL).bind(cellarId, cellarId),
+      ]);
+      const confirmedSources = groupConfirmedWineSources(
+        (wineSources.results ?? []) as ConfirmedWineSourceRow[],
+      );
       return Response.json({
         kind: "known",
         product: {
@@ -240,10 +250,9 @@ export async function GET(request: Request, context: { params: Promise<{ barcode
           grapes: JSON.parse(String(product.grapesJson ?? "[]")),
           grapesJson: undefined,
         },
-        vintages: (vintages.results ?? []).map((vintage) => ({
-          ...vintage,
-          availableCount: Number(vintage.availableCount ?? 0),
-        })),
+        vintages: ((vintages.results ?? []) as KnownWineVintageRow[]).map((vintage) =>
+          knownWineVintage(vintage, confirmedSources, product.sourceUrl),
+        ),
       });
     }
 
