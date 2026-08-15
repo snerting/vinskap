@@ -544,6 +544,9 @@ select { appearance: none; padding-right: 36px; }
 .bottle-choice-card__copy { display: grid; min-width: 0; gap: 3px; }
 .bottle-choice-card__copy b { font-size: .86rem; }
 .bottle-choice-card__copy small { overflow: hidden; color: var(--muted); font-size: .72rem; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.bottle-choice-card__tags { display: flex; min-width: 0; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+.bottle-choice-card__tags > span { display: inline-flex; min-width: 0; align-items: center; gap: 5px; padding: 4px 7px; border-radius: 12px; background: var(--paper); color: var(--wine); font-size: .66rem; font-weight: 740; }
+.bottle-choice-card__tags .tag-dot { width: 7px; height: 7px; flex: 0 0 auto; }
 .bottle-choice-list:disabled .bottle-choice-card { cursor: wait; opacity: .7; }
 .drink-confirmation__note { margin: -2px 0 0; color: var(--muted); font-size: .72rem; line-height: 1.4; }
 .drink-confirmation__actions { justify-content: flex-end; padding-top: 2px; }
@@ -729,6 +732,12 @@ select { appearance: none; padding-right: 36px; }
 .detail-section { padding: 8px 20px 16px; }
 .tag-section-heading { margin-bottom: 4px; }
 .tag-section-intro { margin: 0 0 14px; color: var(--muted); font-size: .84rem; }
+.bottle-tag-list { display: grid; gap: 9px; }
+.bottle-tag-card { display: grid; min-width: 0; grid-template-columns: minmax(100px, .55fr) minmax(0, 1.45fr) auto; align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); }
+.bottle-tag-card > div:first-child { display: grid; min-width: 0; gap: 3px; }
+.bottle-tag-card > div:first-child b { font-size: .82rem; }
+.bottle-tag-card > div:first-child small { overflow: hidden; color: var(--muted); font-size: .68rem; text-overflow: ellipsis; white-space: nowrap; }
+.bottle-tag-card .tag-picker-trigger { min-height: 42px; padding-inline: 11px; }
 .tag-selection-overview { display: grid; gap: 12px; padding: 13px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); }
 .tag-selection-chips { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 7px; }
 .tag-selection-chips > span { display: inline-flex; min-height: 34px; max-width: 100%; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 18px; background: var(--wine-soft); color: var(--wine); font-size: .74rem; font-weight: 760; }
@@ -824,6 +833,7 @@ select { appearance: none; padding-right: 36px; }
 .remove-reason-picker input { width: 18px; min-height: 18px; margin: 0; padding: 0; accent-color: #a43c3c; }
 .detail-remove-form .form-error { margin: 12px 0 0; }
 .detail-remove-form .button-row { justify-content: flex-end; margin-top: 12px; }
+.detail-remove-form .bottle-choice-list { margin-bottom: 15px; }
 .detail-remove-button { color: #8d3735; }
 
 .rating-modal form { padding: 20px; }
@@ -1064,6 +1074,9 @@ select { appearance: none; padding-right: 36px; }
   .scan-form .form-grid { grid-template-columns: 1fr; }
   .purchase-fields__grid { grid-template-columns: 1fr; }
   .detail-add-form, .detail-remove-form { margin-inline: 14px; padding: 14px; }
+  .bottle-tag-card { grid-template-columns: minmax(0, 1fr) auto; }
+  .bottle-tag-card .tag-selection-chips { grid-column: 1 / -1; grid-row: 2; }
+  .bottle-tag-card .tag-picker-trigger { grid-column: 2; grid-row: 1; }
   .consumption-review__meta { grid-template-columns: 1fr; }
   .tag-library-card__action { font-size: 0; }
   .tag-library-card__action svg { width: 20px; }
@@ -1147,7 +1160,8 @@ select { appearance: none; padding-right: 36px; }
 .scan-progress li.done > span { border-color: #6d9a78; background: #e5f0e7; color: #3d6c4a; }
 .label-scan-modal .camera-view { min-height: min(70svh, 650px); }
 .manual-fallback { margin: 18px auto 0; }
-.different-vintage { display: grid; gap: 8px; margin-top: 22px; padding: 18px; border: 1px solid var(--line); border-radius: 17px; background: var(--paper); text-align: left; }
+.different-vintage { display: grid; gap: 8px; margin: 0 0 16px; padding: 18px; border: 1px solid var(--line); border-radius: 17px; background: var(--paper); text-align: left; }
+.known-actions + .different-vintage { margin-top: 22px; }
 .different-vintage p { margin: 0 0 5px; color: var(--muted); }
 .known-vintage-review { display: grid; gap: 14px; margin: 0 0 16px; padding: 16px; border: 1px solid color-mix(in srgb, var(--wine) 24%, var(--line)); border-radius: 17px; background: var(--paper); }
 .known-vintage-review__heading { display: grid; gap: 3px; }

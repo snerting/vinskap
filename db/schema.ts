@@ -208,6 +208,18 @@ export const wineTags = sqliteTable(
   (table) => [primaryKey({ columns: [table.vintageId, table.tagId] })],
 );
 
+export const bottleTags = sqliteTable(
+  "bottle_tags",
+  {
+    bottleId: text("bottle_id").notNull().references(() => bottles.id, { onDelete: "cascade" }),
+    tagId: text("tag_id").notNull().references(() => tags.id, { onDelete: "cascade" }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.bottleId, table.tagId] }),
+    index("idx_bottle_tags_tag_id").on(table.tagId),
+  ],
+);
+
 export const productLookupCache = sqliteTable("product_lookup_cache", {
   barcode: text("barcode").primaryKey(),
   provider: text("provider").notNull(),

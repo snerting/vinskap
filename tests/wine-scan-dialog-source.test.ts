@@ -99,6 +99,12 @@ test("offers merkelapper beside purchase details and saves them with the wine", 
   const knownStart = source.indexOf("const addKnown");
   const knownEnd = source.indexOf("const captureImage", knownStart);
   const knownSource = source.slice(knownStart, knownEnd);
+  const lookupStart = source.indexOf("const lookup = useCallback");
+  const lookupEnd = source.indexOf("useEffect(() =>", lookupStart);
+  const lookupSource = source.slice(lookupStart, lookupEnd);
+  const chooseKnownStart = source.indexOf("const chooseKnownVintage");
+  const chooseKnownEnd = source.indexOf("const openNewerVintage", chooseKnownStart);
+  const chooseKnownSource = source.slice(chooseKnownStart, chooseKnownEnd);
   const formStart = source.indexOf('{mode === "form"');
   const formEnd = source.indexOf("</form>", formStart);
   const formSource = source.slice(formStart, formEnd);
@@ -107,6 +113,8 @@ test("offers merkelapper beside purchase details and saves them with the wine", 
   assert.match(pickerSource, /Søk eller opprett merkelapp/);
   assert.match(pickerSource, /aria-pressed=\{selected\}/);
   assert.match(pickerSource, /Opprett «\{query\.trim\(\)\}»/);
+  assert.match(pickerSource, /Kopierte merkelapper kan fjernes før lagring/);
+  assert.doesNotMatch(pickerSource, /existingTagIds|allerede lagt til|Allerede på vinen/);
 
   assert.notEqual(formStart, -1, "expected the editable wine form");
   assert.match(formSource, /<PurchaseFields/);
@@ -115,7 +123,10 @@ test("offers merkelapper beside purchase details and saves them with the wine", 
 
   assert.match(saveSource, /tagIds:\s*selectedTagIds/);
   assert.match(saveSource, /newTagNames/);
-  assert.match(knownSource, /tagIds:\s*\[\.\.\.new Set/);
+  assert.match(lookupSource, /setSelectedTagIds\(firstVintage\?\.tagIds \?\? \[\]\)/);
+  assert.match(chooseKnownSource, /setSelectedTagIds\(vintage\.tagIds\)/);
+  assert.match(knownSource, /tagIds:\s*selectedTagIds/);
+  assert.doesNotMatch(knownSource, /selectedKnownWine\?\.tagIds|new Set/);
   assert.match(knownSource, /newTagNames/);
   assert.match(appSource, /<WineScanDialog[\s\S]*tags=\{data\.tags\}/);
 });
@@ -179,6 +190,8 @@ test("prefills and freshly imports a newer vintage while retaining the barcode",
   assert.match(newerSource, /newestVintageVinmonopoletUrl\(known\?\.vintages \?\? \[\]\)/);
   assert.match(newerSource, /setVinmonopoletUrl\(inheritedUrl \?\? ""\)/);
   assert.match(knownSource, /Legg til nyere årgang/);
+  assert.ok(knownSource.indexOf('className={`different-vintage') > knownSource.indexOf('className="vintage-picker"'));
+  assert.ok(knownSource.indexOf('className={`different-vintage') < knownSource.indexOf('className="known-vintage-review"'));
   assert.match(knownSource, /onPaste=\{handleVinmonopoletPaste\}/);
   assert.match(knownSource, /disabled=\{busy \|\| vinmonopoletPasteBusy \|\| !newerVinmonopoletUrlIsValid\}/);
   assert.match(knownSource, /identifyVinmonopoletUrl\(vinmonopoletUrl, true\)/);

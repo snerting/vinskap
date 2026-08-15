@@ -29,9 +29,10 @@ type AvailableBottleRow = {
   priceNokOre: number;
   addedAt: string;
   addedBy: string;
+  tagIds: string | null;
 };
 
-type AvailableBottle = Omit<AvailableBottleRow, "vintageId">;
+type AvailableBottle = Omit<AvailableBottleRow, "vintageId" | "tagIds"> & { tagIds: string[] };
 
 function groupAvailableBottles(result: D1Result<AvailableBottleRow>): Map<string, AvailableBottle[]> {
   const grouped = new Map<string, AvailableBottle[]>();
@@ -43,6 +44,7 @@ function groupAvailableBottles(result: D1Result<AvailableBottleRow>): Map<string
       priceNokOre: Number(bottle.priceNokOre ?? 0),
       addedAt: bottle.addedAt,
       addedBy: bottle.addedBy,
+      tagIds: typeof bottle.tagIds === "string" && bottle.tagIds ? bottle.tagIds.split(",") : [],
     });
     grouped.set(bottle.vintageId, current);
   }
@@ -133,7 +135,14 @@ export async function GET(request: Request) {
           SUM(CASE WHEN b.status = 'available' THEN 1 ELSE 0 END) AS availableCount,
           SUM(CASE WHEN b.status = 'consumed' THEN 1 ELSE 0 END) AS consumedCount,
           COUNT(b.id) AS totalCount, MAX(b.added_at) AS latestAdded,
-          (SELECT GROUP_CONCAT(wt.tag_id) FROM wine_tags wt WHERE wt.vintage_id = v.id) AS tagIds
+          (SELECT GROUP_CONCAT(tag_id) FROM (
+            SELECT DISTINCT bt.tag_id AS tag_id
+            FROM bottles tagged_bottle
+            JOIN bottle_tags bt ON bt.bottle_id = tagged_bottle.id
+            WHERE tagged_bottle.vintage_id = v.id AND tagged_bottle.cellar_id = b.cellar_id
+              AND tagged_bottle.status = 'available'
+            ORDER BY bt.tag_id ASC
+          )) AS tagIds
         FROM bottles b
         JOIN wine_vintages v ON v.id = b.vintage_id
         JOIN wine_products p ON p.id = v.product_id
@@ -152,8 +161,10 @@ export async function GET(request: Request) {
         JOIN users u ON u.id = c.user_id
         WHERE c.cellar_id = ?
         ORDER BY c.consumed_at DESC LIMIT 100`).bind(cellar.id),
-      database.prepare(`SELECT t.id, t.name, t.color, COUNT(wt.vintage_id) AS wineCount
-        FROM tags t LEFT JOIN wine_tags wt ON wt.tag_id = t.id
+      database.prepare(`SELECT t.id, t.name, t.color, COUNT(DISTINCT b.vintage_id) AS wineCount
+        FROM tags t
+        LEFT JOIN bottle_tags bt ON bt.tag_id = t.id
+        LEFT JOIN bottles b ON b.id = bt.bottle_id AND b.cellar_id = t.cellar_id
         WHERE t.cellar_id = ? GROUP BY t.id ORDER BY t.name COLLATE NOCASE`).bind(cellar.id),
       database.prepare(`SELECT
           SUM(CASE WHEN status = 'available' THEN 1 ELSE 0 END) AS available,
@@ -166,7 +177,11 @@ export async function GET(request: Request) {
       database.prepare(`SELECT
           b.id AS bottleId, b.vintage_id AS vintageId, b.purchase_date AS purchaseDate,
           b.price_nok_ore AS priceNokOre, b.added_at AS addedAt,
-          u.display_name AS addedBy
+          u.display_name AS addedBy,
+          (SELECT GROUP_CONCAT(tag_id) FROM (
+            SELECT bt.tag_id AS tag_id FROM bottle_tags bt
+            WHERE bt.bottle_id = b.id ORDER BY bt.tag_id ASC
+          )) AS tagIds
         FROM bottles b
         JOIN wine_vintages v ON v.id = b.vintage_id
         JOIN wine_products p ON p.id = v.product_id

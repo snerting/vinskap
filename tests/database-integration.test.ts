@@ -92,6 +92,44 @@ test("same barcode supports multiple vintages without cross-cellar leakage", asy
   db.close();
 });
 
+test("legacy vintage tags migrate once and bottles with the same barcode can diverge", async () => {
+  const db = await database("0010_magenta_black_cat.sql");
+  db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A')");
+  db.run("INSERT INTO cellars (id,name,created_by) VALUES ('c1','A sitt','u1')");
+  db.run("INSERT INTO wine_products (id,cellar_id,barcode,name) VALUES ('p1','c1','7090057530011','Vin A')");
+  db.run("INSERT INTO wine_vintages (id,product_id,vintage_label) VALUES ('v1','p1','2022')");
+  db.run(`INSERT INTO bottles (id,cellar_id,vintage_id,added_by,added_at) VALUES
+    ('b-source','c1','v1','u1','2026-08-01 10:00:00'),
+    ('b-sibling','c1','v1','u1','2026-08-02 10:00:00')`);
+  db.run("INSERT INTO tags (id,cellar_id,name) VALUES ('tag-a','c1','Hylle A'),('tag-b','c1','Kjeller')");
+  db.run("INSERT INTO wine_tags (vintage_id,tag_id) VALUES ('v1','tag-a'),('v1','tag-b')");
+
+  await applyMigration(db, "0011_light_maverick.sql");
+
+  assert.deepEqual(db.exec(`SELECT bottle_id,tag_id FROM bottle_tags
+    ORDER BY bottle_id,tag_id`)[0].values, [
+    ["b-sibling", "tag-a"], ["b-sibling", "tag-b"],
+    ["b-source", "tag-a"], ["b-source", "tag-b"],
+  ]);
+
+  db.run("DELETE FROM bottle_tags WHERE bottle_id='b-sibling' AND tag_id='tag-b'");
+  db.run("INSERT INTO bottles (id,cellar_id,vintage_id,added_by,added_at) VALUES ('b-new','c1','v1','u1','2026-08-03 10:00:00')");
+  db.run("INSERT INTO bottle_tags (bottle_id,tag_id) VALUES ('b-new','tag-a')");
+
+  assert.deepEqual(db.exec(`SELECT bottle_id,GROUP_CONCAT(tag_id, ',') FROM (
+      SELECT bottle_id,tag_id FROM bottle_tags ORDER BY bottle_id,tag_id
+    ) GROUP BY bottle_id ORDER BY bottle_id`)[0].values, [
+    ["b-new", "tag-a"],
+    ["b-sibling", "tag-a"],
+    ["b-source", "tag-a,tag-b"],
+  ]);
+  assert.ok(db.exec("PRAGMA index_list('bottle_tags')")[0].values.some((row) => row[1] === "idx_bottle_tags_tag_id"));
+
+  db.run("DELETE FROM bottles WHERE id='b-sibling'");
+  assert.equal(db.exec("SELECT COUNT(*) FROM bottle_tags WHERE bottle_id='b-sibling'")[0].values[0][0], 0);
+  db.close();
+});
+
 test("confirmed wine sources include every cited source without cross-cellar leakage", async () => {
   const db = await database();
   db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A'),('u2','b@example.no','B')");

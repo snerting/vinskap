@@ -407,8 +407,9 @@ function WineArtwork({ wine, size = "medium" }: { wine: Pick<Wine, "name" | "ima
   );
 }
 
-function DrinkBottleDialog({ wine, busy, error, onClose, onConfirm }: {
+function DrinkBottleDialog({ wine, tags, busy, error, onClose, onConfirm }: {
   wine: Wine;
+  tags: Tag[];
   busy: boolean;
   error: string | null;
   onClose: () => void;
@@ -423,6 +424,7 @@ function DrinkBottleDialog({ wine, busy, error, onClose, onConfirm }: {
         </div>
         <DrinkBottleConfirmation
           bottles={wine.availableBottles}
+          tags={tags}
           busy={busy}
           error={error}
           onCancel={onClose}
@@ -912,6 +914,7 @@ export default function VinskapetApp() {
       {drinkTarget && !ratingItem && (
         <DrinkBottleDialog
           wine={drinkTarget}
+          tags={data.tags}
           busy={drinkBusy}
           error={drinkError}
           onClose={closeDrink}
@@ -2198,8 +2201,10 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
   const [purchaseError, setPurchaseError] = useState<string | null>(null);
   const [showRemoveForm, setShowRemoveForm] = useState(false);
   const [removalReason, setRemovalReason] = useState<BottleRemovalReason>("other");
+  const [removalBottleId, setRemovalBottleId] = useState("");
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [showTagPicker, setShowTagPicker] = useState(false);
+  const [tagBottleId, setTagBottleId] = useState("");
   const [tagQuery, setTagQuery] = useState("");
   const [tagBusy, setTagBusy] = useState(false);
   const [tagBusyIds, setTagBusyIds] = useState<string[]>([]);
@@ -2323,12 +2328,13 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
     }
   };
   const toggle = async (tag: Tag) => {
-    if (tagBusyIds.includes(tag.id)) return;
-    const wasAssigned = wine.tagIds.includes(tag.id);
+    const tagBottle = wine.availableBottles.find((bottle) => bottle.bottleId === tagBottleId);
+    if (!tagBottle || tagBusyIds.includes(tag.id)) return;
+    const wasAssigned = tagBottle.tagIds.includes(tag.id);
     setTagBusyIds((current) => [...current, tag.id]);
     setTagError(null);
     try {
-      await action({ action: "toggleTag", vintageId: wine.vintageId, tagId: tag.id });
+      await action({ action: "toggleTag", bottleId: tagBottle.bottleId, tagId: tag.id });
       await refresh(true);
       setTagStatusMessage(`«${tag.name}» ${wasAssigned ? "fjernet" : "lagt til"}.`);
     } catch (caught) {
@@ -2339,11 +2345,12 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
   };
   const createAndAssignTag = async () => {
     const nextName = tagQuery.trim();
-    if (!nextName || tags.some((tag) => tagNamesMatch(tag.name, nextName))) return;
+    const tagBottle = wine.availableBottles.find((bottle) => bottle.bottleId === tagBottleId);
+    if (!tagBottle || !nextName || tags.some((tag) => tagNamesMatch(tag.name, nextName))) return;
     setTagBusy(true);
     setTagError(null);
     try {
-      const result = await action<{ tagId: string }>({ action: "assignTag", vintageId: wine.vintageId, name: nextName });
+      const result = await action<{ tagId: string }>({ action: "assignTag", bottleId: tagBottle.bottleId, name: nextName });
       setTagPickerOrder((current) => [result.tagId, ...current.filter((id) => id !== result.tagId)]);
       setTagQuery("");
       await refresh(true);
@@ -2353,11 +2360,15 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
       setTagError(caught instanceof Error ? caught.message : "Kunne ikke legge til merkelappen.");
     } finally { setTagBusy(false); }
   };
-  const openTagPicker = () => {
-    const detailModal = tagPickerTriggerRef.current?.closest<HTMLElement>(".wine-detail-modal");
+  const openTagPicker = (bottleId: string, trigger: HTMLButtonElement) => {
+    tagPickerTriggerRef.current = trigger;
+    const detailModal = trigger.closest<HTMLElement>(".wine-detail-modal");
     tagPickerScrollPositionRef.current = detailModal?.scrollTop ?? 0;
     shouldRestoreTagPickerScrollRef.current = true;
-    setTagPickerOrder(orderTagsForPicker(tags, wine.tagIds).map((tag) => tag.id));
+    const bottle = wine.availableBottles.find((candidate) => candidate.bottleId === bottleId);
+    if (!bottle) return;
+    setTagBottleId(bottleId);
+    setTagPickerOrder(orderTagsForPicker(tags, bottle.tagIds).map((tag) => tag.id));
     setTagQuery("");
     setTagError(null);
     setShowTagPicker(true);
@@ -2379,6 +2390,7 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
     setShowAddForm(false);
     setPurchaseError(null);
     setRemovalReason("other");
+    setRemovalBottleId(wine.availableBottles.length === 1 ? wine.availableBottles[0]?.bottleId ?? "" : "");
     setRemoveError(null);
     setShowRemoveForm(true);
   };
@@ -2401,14 +2413,14 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
   };
   const removeBottle = async (event: FormEvent) => {
     event.preventDefault();
-    if (!wine.availableCount) {
-      setRemoveError("Det er ingen flasker å fjerne.");
+    if (!wine.availableCount || !wine.availableBottles.some((bottle) => bottle.bottleId === removalBottleId)) {
+      setRemoveError(wine.availableCount ? "Velg hvilken flaske som skal fjernes." : "Det er ingen flasker å fjerne.");
       return;
     }
     setBusy(true);
     setRemoveError(null);
     try {
-      await action({ action: "removeBottle", vintageId: wine.vintageId, reason: removalReason });
+      await action({ action: "removeBottle", vintageId: wine.vintageId, bottleId: removalBottleId, reason: removalReason });
       await refresh(true);
       setShowRemoveForm(false);
     } catch (caught) {
@@ -2445,12 +2457,14 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
   const drinkIsAiGenerated = profileIsAiGenerated && (wine.drinkSource === "external" || drinkWasManuallyUpdated);
   const hasWineProfile = hasWineProfileData || profileIsAiGenerated;
   const servingStyle = SERVING_STYLE_COPY[wine.servingStyle];
-  const selectedTags = orderTagsForPicker(tags.filter((tag) => wine.tagIds.includes(tag.id)), wine.tagIds);
-  const visibleSelectedTags = selectedTags.slice(0, 4);
+  const tagBottle = wine.availableBottles.find((bottle) => bottle.bottleId === tagBottleId) ?? null;
+  const tagBottleIndex = tagBottle ? wine.availableBottles.findIndex((bottle) => bottle.bottleId === tagBottle.bottleId) : -1;
+  const selectedBottleTagIds = tagBottle?.tagIds ?? [];
+  const selectedTags = orderTagsForPicker(tags.filter((tag) => selectedBottleTagIds.includes(tag.id)), selectedBottleTagIds);
   const tagById = new Map(tags.map((tag) => [tag.id, tag]));
   const orderedFromSnapshot = tagPickerOrder.map((id) => tagById.get(id)).filter((tag): tag is Tag => Boolean(tag));
   const snapshotIds = new Set(orderedFromSnapshot.map((tag) => tag.id));
-  const orderedPickerTags = [...orderedFromSnapshot, ...orderTagsForPicker(tags.filter((tag) => !snapshotIds.has(tag.id)), wine.tagIds)];
+  const orderedPickerTags = [...orderedFromSnapshot, ...orderTagsForPicker(tags.filter((tag) => !snapshotIds.has(tag.id)), selectedBottleTagIds)];
   const normalizedTagSearch = normalizeTagQuery(tagQuery);
   const matchingPickerTags = orderedPickerTags.filter((tag) => !normalizedTagSearch || normalizeTagQuery(tag.name).includes(normalizedTagSearch));
   const exactTagMatch = normalizedTagSearch ? tags.find((tag) => tagNamesMatch(tag.name, tagQuery)) : undefined;
@@ -2458,9 +2472,9 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
   const tagPickerView = (
     <section className="tag-picker-view" id={`tag-picker-${wine.vintageId}`} aria-labelledby={tagPickerHeadingId}>
       <div className="tag-picker-view__intro">
-        <span className="eyebrow">Organiser vinen</span>
+        <span className="eyebrow">Organiser flasken</span>
         <h3 id={tagPickerHeadingId}>Velg merkelapper</h3>
-        <p>Finn en merkelapp eller opprett en ny. Endringene lagres med én gang.</p>
+        <p>{tagBottleIndex >= 0 ? `Du endrer bare flaske ${tagBottleIndex + 1}. ` : ""}Finn en merkelapp eller opprett en ny. Endringene lagres med én gang.</p>
       </div>
       <div className="tag-picker-view__controls">
         <label className="tag-picker-search" htmlFor={`tag-search-${wine.vintageId}`}><span>Søk eller opprett merkelapp</span><span className="search-field"><Search aria-hidden="true" /><input ref={tagSearchInputRef} id={`tag-search-${wine.vintageId}`} type="search" value={tagQuery} onChange={(event) => { setTagQuery(event.target.value); setTagError(null); }} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); if (tagQuery) setTagQuery(""); else closeTagPicker(); } }} placeholder="Skriv et navn …" maxLength={60} /></span></label>
@@ -2469,13 +2483,13 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
       <div className="tag-picker-results">
         {matchingPickerTags.length ? <ul className="tag-picker-list" aria-label="Tilgjengelige merkelapper">
           {matchingPickerTags.map((tag) => {
-            const selected = wine.tagIds.includes(tag.id);
+            const selected = selectedBottleTagIds.includes(tag.id);
             const rowBusy = tagBusyIds.includes(tag.id);
             return <li key={tag.id}><button type="button" className={selected ? "selected" : ""} aria-pressed={selected} aria-busy={rowBusy} disabled={rowBusy || tagBusy} onClick={() => void toggle(tag)}><span className={`tag-dot tag-dot--${tag.color}`} aria-hidden="true" /><span><b>{tag.name}</b><small>{tag.wineCount} {tag.wineCount === 1 ? "vin" : "viner"}</small></span><span className="tag-picker-check">{rowBusy ? <LoaderCircle className="spin" aria-hidden="true" /> : selected ? <Check aria-hidden="true" /> : null}</span></button></li>;
           })}
         </ul> : <p className="tag-picker-empty">{tags.length ? `Ingen merkelapper matcher «${tagQuery.trim()}».` : "Ingen merkelapper ennå. Søk for å opprette den første."}</p>}
       </div>
-      {normalizedTagSearch && !exactTagMatch && <button className="tag-picker-create" type="button" onClick={() => void createAndAssignTag()} disabled={tagBusy}><Plus aria-hidden="true" /><span><b>Opprett «{tagQuery.trim()}»</b><small>og legg til på denne vinen</small></span>{tagBusy ? <LoaderCircle className="spin" aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}</button>}
+      {normalizedTagSearch && !exactTagMatch && <button className="tag-picker-create" type="button" onClick={() => void createAndAssignTag()} disabled={tagBusy || !tagBottle}><Plus aria-hidden="true" /><span><b>Opprett «{tagQuery.trim()}»</b><small>og legg til på denne flasken</small></span>{tagBusy ? <LoaderCircle className="spin" aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}</button>}
       {tagError && <p className="form-error tag-picker-view__error" role="alert"><AlertTriangle aria-hidden="true" />{tagError}</p>}
       <div className="tag-picker-view__footer">
         <span><CircleCheck aria-hidden="true" /><span><b>{selectedTags.length} valgt</b><small>Lagres automatisk</small></span></span>
@@ -2485,7 +2499,7 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
     </section>
   );
   return (
-    <Modal title={showTagPicker ? `Merkelapper for ${wine.name}` : editing ? `Rediger ${wine.name}` : `${wine.name} ${wine.vintage}`} onClose={showTagPicker ? closeTagPicker : onClose} className={`wine-detail-modal${showTagPicker ? " wine-detail-modal--tag-picker" : ""}`} backAction={showTagPicker}>
+    <Modal title={showTagPicker ? `Merkelapper for flaske ${Math.max(1, tagBottleIndex + 1)}` : editing ? `Rediger ${wine.name}` : `${wine.name} ${wine.vintage}`} onClose={showTagPicker ? closeTagPicker : onClose} className={`wine-detail-modal${showTagPicker ? " wine-detail-modal--tag-picker" : ""}`} backAction={showTagPicker}>
       {showTagPicker ? tagPickerView : <>
       <div className="detail-hero">
         <WineArtwork wine={wine} size="large" />
@@ -2546,16 +2560,21 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
           </section>}
         </div>
         <section className="detail-section tag-section">
-          <div className="section-heading tag-section-heading"><div><span className="eyebrow">Organiser vinen</span><h3>Merkelapper</h3></div></div>
-          <p className="tag-section-intro">Valgte merkelapper vises her. Åpne velgeren for å søke, opprette eller endre.</p>
-          <div className="tag-selection-overview">
-            <div className="tag-selection-chips" aria-label={`${selectedTags.length} valgte merkelapper`}>
-              {visibleSelectedTags.map((tag) => <span key={tag.id}><span className={`tag-dot tag-dot--${tag.color}`} aria-hidden="true" />{tag.name}</span>)}
-              {selectedTags.length > visibleSelectedTags.length && <span className="tag-selection-more">+{selectedTags.length - visibleSelectedTags.length} flere</span>}
-              {!selectedTags.length && <p>Ingen merkelapper valgt.</p>}
-            </div>
-            <button ref={tagPickerTriggerRef} className="secondary-button tag-picker-trigger" type="button" aria-expanded={showTagPicker} aria-controls={`tag-picker-${wine.vintageId}`} onClick={openTagPicker}><Tags aria-hidden="true" /> {selectedTags.length ? "Endre merkelapper" : "Legg til merkelapper"}</button>
-          </div>
+          <div className="section-heading tag-section-heading"><div><span className="eyebrow">Organiser flaskene</span><h3>Merkelapper per flaske</h3></div></div>
+          <p className="tag-section-intro">Hver flaske har egne merkelapper. Endringer på én flaske påvirker ikke de andre.</p>
+          {wine.availableBottles.length > 0 ? <div className="bottle-tag-list">{wine.availableBottles.map((bottle, index) => {
+            const bottleTags = orderTagsForPicker(tags.filter((tag) => bottle.tagIds.includes(tag.id)), bottle.tagIds);
+            const visibleTags = bottleTags.slice(0, 4);
+            return <article className="bottle-tag-card" key={bottle.bottleId}>
+              <div><b>Flaske {index + 1}</b><small>Kjøpt {displayDate(bottle.purchaseDate)}</small></div>
+              <div className="tag-selection-chips" aria-label={`${bottleTags.length} valgte merkelapper for flaske ${index + 1}`}>
+                {visibleTags.map((tag) => <span key={tag.id}><span className={`tag-dot tag-dot--${tag.color}`} aria-hidden="true" />{tag.name}</span>)}
+                {bottleTags.length > visibleTags.length && <span className="tag-selection-more">+{bottleTags.length - visibleTags.length} flere</span>}
+                {!bottleTags.length && <p>Ingen merkelapper valgt.</p>}
+              </div>
+              <button className="secondary-button tag-picker-trigger" type="button" aria-expanded={showTagPicker && tagBottleId === bottle.bottleId} aria-controls={`tag-picker-${wine.vintageId}`} onClick={(event) => openTagPicker(bottle.bottleId, event.currentTarget)}><Tags aria-hidden="true" /> {bottleTags.length ? "Endre" : "Legg til"}</button>
+            </article>;
+          })}</div> : <p className="detail-more-empty">Det er ingen flasker på lager å merke.</p>}
         </section>
         {showAddForm && <form className="detail-add-form" id="detail-add-panel" ref={addFormRef} role="region" aria-labelledby="detail-add-heading" onSubmit={add}>
           <div className="detail-add-form__heading"><span className="eyebrow">Ny flaske</span><h3 id="detail-add-heading" tabIndex={-1}>Legg til i vinskapet</h3><p>Datoen er satt til i dag. Pris er valgfritt.</p></div>
@@ -2569,7 +2588,19 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
           <div className="button-row"><button className="text-button" type="button" onClick={() => setShowAddForm(false)} disabled={busy}>Avbryt</button><button className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Plus />} Legg til flaske</button></div>
         </form>}
         {showRemoveForm && <form className="detail-remove-form" id="detail-remove-panel" ref={removeFormRef} role="region" aria-labelledby="detail-remove-heading" onSubmit={removeBottle}>
-          <div className="detail-remove-form__heading"><span className="eyebrow">Fjern flaske</span><h3 id="detail-remove-heading" tabIndex={-1}>Fjern én fra beholdningen?</h3><p>Beholdningen reduseres med én. Flasken blir ikke registrert som drukket.</p></div>
+          <div className="detail-remove-form__heading"><span className="eyebrow">Fjern flaske</span><h3 id="detail-remove-heading" tabIndex={-1}>Fjern én fra beholdningen?</h3><p>Velg den konkrete flasken. Merkelapper på de andre flaskene påvirkes ikke.</p></div>
+          <fieldset className="bottle-choice-list" disabled={busy}>
+            <legend>Hvilken flaske skal fjernes?</legend>
+            {wine.availableBottles.map((bottle, index) => {
+              const selected = removalBottleId === bottle.bottleId;
+              const bottleTags = tags.filter((tag) => bottle.tagIds.includes(tag.id));
+              return <label className={`bottle-choice-card ${selected ? "selected" : ""}`} key={bottle.bottleId}>
+                <input type="radio" name="removal-bottle" value={bottle.bottleId} checked={selected} onChange={() => { setRemovalBottleId(bottle.bottleId); setRemoveError(null); }} />
+                <span className="bottle-choice-card__indicator" aria-hidden="true" />
+                <span className="bottle-choice-card__copy"><b>Flaske {index + 1}</b><small>Kjøpt {displayDate(bottle.purchaseDate)} · {displayPrice(bottle.priceNokOre)}</small>{bottleTags.length > 0 && <span className="bottle-choice-card__tags">{bottleTags.map((tag) => <span key={tag.id}><span className={`tag-dot tag-dot--${tag.color}`} aria-hidden="true" />{tag.name}</span>)}</span>}</span>
+              </label>;
+            })}
+          </fieldset>
           <fieldset className="remove-reason-picker">
             <legend>Hvorfor fjernes flasken?</legend>
             {([
@@ -2579,7 +2610,7 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
             ] as const).map(([value, label]) => <label key={value} className={removalReason === value ? "selected" : ""}><input type="radio" name="removal-reason" value={value} checked={removalReason === value} onChange={() => { setRemovalReason(value); setRemoveError(null); }} /><span>{label}</span></label>)}
           </fieldset>
           {removeError && <p className="form-error" role="alert"><AlertTriangle />{removeError}</p>}
-          <div className="button-row"><button className="text-button" type="button" onClick={() => setShowRemoveForm(false)} disabled={busy}>Avbryt</button><button className="danger-button" disabled={busy || !wine.availableCount}>{busy ? <LoaderCircle className="spin" /> : <Trash2 />} Fjern flaske</button></div>
+          <div className="button-row"><button className="text-button" type="button" onClick={() => setShowRemoveForm(false)} disabled={busy}>Avbryt</button><button className="danger-button" disabled={busy || !removalBottleId}>{busy ? <LoaderCircle className="spin" /> : <Trash2 />} Fjern flaske</button></div>
         </form>}
         <div className="detail-actions"><button className="secondary-button" type="button" onClick={() => { setShowAddForm(false); setShowRemoveForm(false); setEditError(null); setEditing(true); }}><Pencil aria-hidden="true" /> Rediger</button><button className="secondary-button" type="button" aria-expanded={showAddForm} aria-controls="detail-add-panel" onClick={() => showAddForm ? setShowAddForm(false) : openAddForm()} disabled={busy}>{showAddForm ? <X aria-hidden="true" /> : <Plus aria-hidden="true" />} {showAddForm ? "Lukk" : "Legg til"}</button><button className="secondary-button detail-remove-button" type="button" aria-expanded={showRemoveForm} aria-controls="detail-remove-panel" onClick={() => showRemoveForm ? setShowRemoveForm(false) : openRemoveForm()} disabled={busy || !wine.availableCount}>{showRemoveForm ? <X aria-hidden="true" /> : <Trash2 aria-hidden="true" />} {showRemoveForm ? "Lukk" : "Fjern"}</button><button className="primary-button" type="button" onClick={() => void onDrink(wine)} disabled={!wine.availableCount}><WineIcon aria-hidden="true" /> Drikk én</button></div>
       </>}

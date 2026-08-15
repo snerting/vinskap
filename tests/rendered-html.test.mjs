@@ -79,6 +79,10 @@ test("opens wine tags as a dedicated, bounded subview of the wine dialog", async
   assert.match(detailSource, /wine-detail-modal--tag-picker/);
   assert.match(detailSource, /backAction=\{showTagPicker\}/);
   assert.match(detailSource, /Endringene lagres med én gang\./);
+  assert.match(detailSource, /action: "toggleTag", bottleId: tagBottle\.bottleId/);
+  assert.match(detailSource, /action: "assignTag", bottleId: tagBottle\.bottleId/);
+  assert.match(detailSource, /Merkelapper per flaske/);
+  assert.match(detailSource, /Endringer på én flaske påvirker ikke de andre/);
   assert.match(detailSource, /className="tag-picker-view__footer"/);
   assert.doesNotMatch(detailSource, /showTagPicker && <div className="tag-picker-panel"/);
   assert.match(detailSource, /tagPickerScrollPositionRef\.current = detailModal\?\.scrollTop \?\? 0/);

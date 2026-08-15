@@ -839,28 +839,47 @@ export async function POST(request: Request) {
         );
       }
       tagAssignments.forEach((tag) => {
-        if (tag.create) {
-          persistenceStatements.push(
-            database.prepare("INSERT OR IGNORE INTO tags (id, cellar_id, name, color) VALUES (?, ?, ?, 'burgundy')")
-              .bind(tag.id, cellarId, tag.name),
-            database.prepare(`INSERT OR IGNORE INTO wine_tags (vintage_id, tag_id)
-              SELECT ?, id FROM tags WHERE cellar_id = ? AND name = ? COLLATE NOCASE LIMIT 1`)
-              .bind(wineVintage.id, cellarId, tag.name),
-          );
-        } else {
-          persistenceStatements.push(
-            database.prepare("INSERT OR IGNORE INTO wine_tags (vintage_id, tag_id) VALUES (?, ?)")
-              .bind(wineVintage.id, tag.id),
-          );
-        }
+        if (!tag.create) return;
+        persistenceStatements.push(
+          database.prepare("INSERT OR IGNORE INTO tags (id, cellar_id, name, color) VALUES (?, ?, ?, 'burgundy')")
+            .bind(tag.id, cellarId, tag.name),
+        );
       });
+      const tagValueRows = tagAssignments
+        .map((tag, index) => `('${tag.create ? "name" : "id"}', ?, ${index})`)
+        .join(", ");
       for (let index = 0; index < count; index += 1) {
+        const bottleId = crypto.randomUUID();
         persistenceStatements.push(
           database.prepare(`INSERT INTO bottles
             (id, cellar_id, vintage_id, added_by, purchase_date, price_nok_ore)
             VALUES (?, ?, ?, ?, ?, ?)`)
-            .bind(crypto.randomUUID(), cellarId, wineVintage.id, user.userId, purchaseDate, purchasePriceOre),
+            .bind(bottleId, cellarId, wineVintage.id, user.userId, purchaseDate, purchasePriceOre),
         );
+        if (tagAssignments.length > 0) {
+          persistenceStatements.push(
+            database.prepare(`WITH desired(kind, value, ordinal) AS (VALUES ${tagValueRows}),
+              resolved AS (
+                SELECT desired.ordinal, (
+                  SELECT t.id FROM tags t
+                  WHERE t.cellar_id = ? AND (
+                    (desired.kind = 'id' AND t.id = desired.value)
+                    OR (desired.kind = 'name' AND t.name = desired.value COLLATE NOCASE)
+                  )
+                  ORDER BY t.created_at ASC, t.id ASC
+                  LIMIT 1
+                ) AS tag_id
+                FROM desired
+              )
+              INSERT OR IGNORE INTO bottle_tags (bottle_id, tag_id)
+              SELECT ?, tag_id FROM resolved WHERE tag_id IS NOT NULL ORDER BY ordinal`)
+              .bind(
+                ...tagAssignments.map((tag) => tag.create ? tag.name : tag.id),
+                cellarId,
+                bottleId,
+              ),
+          );
+        }
       }
       await database.batch(persistenceStatements);
       if (identificationCandidate && identificationRunId && identificationCandidateId) {
@@ -909,24 +928,19 @@ export async function POST(request: Request) {
 
     if (action === "removeBottle") {
       const vintageId = required(body.vintageId, "Årgang", 80);
+      const bottleId = required(body.bottleId, "Flaske", 80);
       const removalReason = text(body.reason, 30);
       if (!REMOVAL_REASONS.has(removalReason)) {
         fail("Velg hvorfor flasken fjernes.");
       }
 
       const bottle = await database
-        .prepare(`SELECT id FROM bottles WHERE cellar_id = ? AND vintage_id = ? AND status = 'available'
-          ORDER BY added_at ASC, id ASC LIMIT 1`)
-        .bind(cellarId, vintageId)
+        .prepare(`SELECT id FROM bottles
+          WHERE id = ? AND cellar_id = ? AND vintage_id = ? AND status = 'available' LIMIT 1`)
+        .bind(bottleId, cellarId, vintageId)
         .first<{ id: string }>();
       if (!bottle) {
-        const wine = await database.prepare(`SELECT 1 AS found FROM wine_vintages v
-          JOIN wine_products p ON p.id = v.product_id
-          WHERE v.id = ? AND p.cellar_id = ? LIMIT 1`)
-          .bind(vintageId, cellarId)
-          .first();
-        if (!wine) fail("Vinen finnes ikke i dette vinskapet.", 404);
-        fail("Det er ingen tilgjengelige flasker å fjerne.", 409);
+        fail("Den valgte flasken er ikke lenger tilgjengelig. Velg en annen flaske.", 409);
       }
 
       const result = await database.prepare(`UPDATE bottles
@@ -998,11 +1012,11 @@ export async function POST(request: Request) {
     }
 
     if (action === "assignTag") {
-      const vintageId = required(body.vintageId, "Vin", 80);
+      const bottleId = required(body.bottleId, "Flaske", 80);
       const name = required(body.name, "Navn", 60);
-      const wine = await database.prepare(`SELECT 1 AS found FROM bottles
-        WHERE vintage_id = ? AND cellar_id = ? LIMIT 1`).bind(vintageId, cellarId).first();
-      if (!wine) fail("Vinen finnes ikke.", 404);
+      const bottle = await database.prepare(`SELECT 1 AS found FROM bottles
+        WHERE id = ? AND cellar_id = ? AND status = 'available' LIMIT 1`).bind(bottleId, cellarId).first();
+      if (!bottle) fail("Flasken finnes ikke eller er ikke lenger tilgjengelig.", 404);
 
       let tag = await database.prepare("SELECT id FROM tags WHERE cellar_id = ? AND name = ? COLLATE NOCASE LIMIT 1")
         .bind(cellarId, name).first<{ id: string }>();
@@ -1020,9 +1034,9 @@ export async function POST(request: Request) {
         }
       }
       if (!tag) fail("Merkelappen kunne ikke lagres.", 500);
-      await database.prepare("INSERT OR IGNORE INTO wine_tags (vintage_id, tag_id) VALUES (?, ?)")
-        .bind(vintageId, tag.id).run();
-      return Response.json({ ok: true, tagId: tag.id, created }, { status: created ? 201 : 200 });
+      await database.prepare("INSERT OR IGNORE INTO bottle_tags (bottle_id, tag_id) VALUES (?, ?)")
+        .bind(bottleId, tag.id).run();
+      return Response.json({ ok: true, bottleId, tagId: tag.id, created }, { status: created ? 201 : 200 });
     }
 
     if (action === "renameTag") {
@@ -1048,9 +1062,13 @@ export async function POST(request: Request) {
       ]);
       if (!sourceTag || !targetTag) fail("En av merkelappene finnes ikke.", 404);
       await database.batch([
-        database.prepare(`INSERT OR IGNORE INTO wine_tags (vintage_id, tag_id)
-          SELECT vintage_id, ? FROM wine_tags WHERE tag_id = ?`).bind(targetTagId, sourceTagId),
-        database.prepare("DELETE FROM wine_tags WHERE tag_id = ?").bind(sourceTagId),
+        database.prepare(`INSERT OR IGNORE INTO bottle_tags (bottle_id, tag_id)
+          SELECT bt.bottle_id, ? FROM bottle_tags bt
+          JOIN bottles b ON b.id = bt.bottle_id
+          WHERE bt.tag_id = ? AND b.cellar_id = ?`).bind(targetTagId, sourceTagId, cellarId),
+        database.prepare(`DELETE FROM bottle_tags WHERE tag_id = ? AND bottle_id IN (
+          SELECT id FROM bottles WHERE cellar_id = ?
+        )`).bind(sourceTagId, cellarId),
         database.prepare("DELETE FROM tags WHERE id = ? AND cellar_id = ?").bind(sourceTagId, cellarId),
       ]);
       return Response.json({ ok: true, tagId: targetTagId });
@@ -1067,20 +1085,21 @@ export async function POST(request: Request) {
 
     if (action === "toggleTag") {
       const tagId = required(body.tagId, "Merkelapp", 80);
-      const vintageId = required(body.vintageId, "Vin", 80);
-      const [tag, wine] = await Promise.all([
+      const bottleId = required(body.bottleId, "Flaske", 80);
+      const [tag, bottle] = await Promise.all([
         database.prepare("SELECT 1 AS found FROM tags WHERE id = ? AND cellar_id = ?").bind(tagId, cellarId).first(),
-        database.prepare(`SELECT 1 AS found FROM bottles WHERE vintage_id = ? AND cellar_id = ? LIMIT 1`).bind(vintageId, cellarId).first(),
+        database.prepare(`SELECT 1 AS found FROM bottles
+          WHERE id = ? AND cellar_id = ? AND status = 'available' LIMIT 1`).bind(bottleId, cellarId).first(),
       ]);
-      if (!tag || !wine) fail("Vinen eller merkelappen finnes ikke.", 404);
-      const assigned = await database.prepare("SELECT 1 AS found FROM wine_tags WHERE vintage_id = ? AND tag_id = ?")
-        .bind(vintageId, tagId).first();
+      if (!tag || !bottle) fail("Flasken eller merkelappen finnes ikke.", 404);
+      const assigned = await database.prepare("SELECT 1 AS found FROM bottle_tags WHERE bottle_id = ? AND tag_id = ?")
+        .bind(bottleId, tagId).first();
       if (assigned) {
-        await database.prepare("DELETE FROM wine_tags WHERE vintage_id = ? AND tag_id = ?").bind(vintageId, tagId).run();
+        await database.prepare("DELETE FROM bottle_tags WHERE bottle_id = ? AND tag_id = ?").bind(bottleId, tagId).run();
       } else {
-        await database.prepare("INSERT INTO wine_tags (vintage_id, tag_id) VALUES (?, ?)").bind(vintageId, tagId).run();
+        await database.prepare("INSERT INTO bottle_tags (bottle_id, tag_id) VALUES (?, ?)").bind(bottleId, tagId).run();
       }
-      return Response.json({ ok: true, assigned: !assigned });
+      return Response.json({ ok: true, bottleId, assigned: !assigned });
     }
 
     if (action === "updateWineImage") {

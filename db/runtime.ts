@@ -126,6 +126,11 @@ const SCHEMA_STATEMENTS = [
     tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
     PRIMARY KEY (vintage_id, tag_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS bottle_tags (
+    bottle_id TEXT NOT NULL REFERENCES bottles(id) ON DELETE CASCADE,
+    tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (bottle_id, tag_id)
+  )`,
   `CREATE TABLE IF NOT EXISTS product_lookup_cache (
     barcode TEXT PRIMARY KEY NOT NULL,
     provider TEXT NOT NULL,
@@ -222,6 +227,7 @@ const SCHEMA_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_bottles_cellar_status_vintage ON bottles(cellar_id, status, vintage_id)`,
   `CREATE INDEX IF NOT EXISTS idx_consumptions_cellar_date ON consumptions(cellar_id, consumed_at)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_cellar_name ON tags(cellar_id, name COLLATE NOCASE)`,
+  `CREATE INDEX IF NOT EXISTS idx_bottle_tags_tag_id ON bottle_tags(tag_id)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_identification_runs_dedupe ON identification_runs(cellar_id, barcode, image_set_hash, prompt_version, schema_version)`,
   `CREATE INDEX IF NOT EXISTS idx_identification_runs_cellar_barcode_status ON identification_runs(cellar_id, barcode, status)`,
   `CREATE INDEX IF NOT EXISTS idx_identification_runs_status_expires ON identification_runs(status, expires_at)`,
@@ -237,6 +243,11 @@ const SCHEMA_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_identification_confirmations_run ON identification_confirmations(run_id)`,
   `CREATE INDEX IF NOT EXISTS idx_product_lookup_feedback_tally ON product_lookup_feedback(barcode, cache_version, verdict)`,
 ];
+
+const BACKFILL_LEGACY_BOTTLE_TAGS = `INSERT OR IGNORE INTO bottle_tags (bottle_id, tag_id)
+  SELECT b.id, wt.tag_id
+  FROM bottles b
+  JOIN wine_tags wt ON wt.vintage_id = b.vintage_id`;
 
 let schemaPromise: Promise<void> | null = null;
 
@@ -306,7 +317,13 @@ export function getLabelBucket(): R2Bucket {
 export async function ensureSchema(): Promise<D1Database> {
   const database = getD1();
   schemaPromise ??= (async () => {
-    await database.batch(SCHEMA_STATEMENTS.map((statement) => database.prepare(statement)));
+    const bottleTagsAlreadyExisted = Boolean(await database.prepare(
+      "SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'bottle_tags' LIMIT 1",
+    ).first());
+    const schemaStatements = bottleTagsAlreadyExisted
+      ? SCHEMA_STATEMENTS
+      : [...SCHEMA_STATEMENTS, BACKFILL_LEGACY_BOTTLE_TAGS];
+    await database.batch(schemaStatements.map((statement) => database.prepare(statement)));
     await ensureWineProductColumns(database);
     await ensureVintageProfileColumns(database);
     await ensureProductLookupCacheColumns(database);
@@ -333,9 +350,13 @@ export async function seedDemoCellar(database: D1Database, userId: string): Prom
     WHERE id = ?`).bind(profile[1], profile[2], profile[3], profile[4], profile[5], profile[6], profile[0]));
   const screwCapTagStatements = () => [
     database.prepare("INSERT OR IGNORE INTO tags (id, cellar_id, name, color) VALUES ('demo-tag-3', ?, 'Skrukork', 'burgundy')").bind(cellarId),
-    database.prepare(`INSERT OR IGNORE INTO wine_tags (vintage_id, tag_id)
-      SELECT 'demo-vintage-2', id FROM tags
-      WHERE cellar_id = ? AND name = 'Skrukork' COLLATE NOCASE LIMIT 1`).bind(cellarId),
+    database.prepare(`INSERT OR IGNORE INTO bottle_tags (bottle_id, tag_id)
+      SELECT b.id, t.id
+      FROM bottles b
+      JOIN tags t ON t.cellar_id = b.cellar_id
+      WHERE b.id IN ('demo-bottle-2-1', 'demo-bottle-2-2')
+        AND b.cellar_id = ?
+        AND t.name = 'Skrukork' COLLATE NOCASE`).bind(cellarId),
   ];
   const exists = await database
     .prepare("SELECT 1 AS found FROM memberships WHERE user_id = ? LIMIT 1")
@@ -400,8 +421,12 @@ export async function seedDemoCellar(database: D1Database, userId: string): Prom
   statements.push(
     database.prepare("INSERT OR IGNORE INTO tags (id, cellar_id, name, color) VALUES ('demo-tag-1', ?, 'Må kjøpes igjen', 'sage')").bind(cellarId),
     database.prepare("INSERT OR IGNORE INTO tags (id, cellar_id, name, color) VALUES ('demo-tag-2', ?, 'God til hvit fisk', 'gold')").bind(cellarId),
-    database.prepare("INSERT OR IGNORE INTO wine_tags (vintage_id, tag_id) VALUES ('demo-vintage-2', 'demo-tag-2')"),
-    database.prepare("INSERT OR IGNORE INTO wine_tags (vintage_id, tag_id) VALUES ('demo-vintage-1', 'demo-tag-1')"),
+    database.prepare(`INSERT OR IGNORE INTO bottle_tags (bottle_id, tag_id)
+      SELECT id, 'demo-tag-2' FROM bottles
+      WHERE id IN ('demo-bottle-2-1', 'demo-bottle-2-2')`),
+    database.prepare(`INSERT OR IGNORE INTO bottle_tags (bottle_id, tag_id)
+      SELECT id, 'demo-tag-1' FROM bottles
+      WHERE id IN ('demo-bottle-1-1', 'demo-bottle-1-2', 'demo-bottle-1-3')`),
     ...screwCapTagStatements(),
   );
 

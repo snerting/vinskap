@@ -19,8 +19,27 @@ test("addWine validates and persists registration tags with the bottles", async 
 
   assert.notEqual(addWineStart, -1, "expected addWine action");
   assert.match(addWineSource, /resolveRegistrationTagAssignments\([\s\S]*body\.tagIds[\s\S]*body\.newTagNames/);
-  assert.match(addWineSource, /INSERT OR IGNORE INTO wine_tags/);
+  assert.match(addWineSource, /const bottleId = crypto\.randomUUID\(\)/);
   assert.match(addWineSource, /INSERT INTO bottles/);
+  assert.match(addWineSource, /\.bind\(bottleId, cellarId, wineVintage\.id/);
+  assert.match(addWineSource, /INSERT OR IGNORE INTO bottle_tags \(bottle_id, tag_id\)/);
+  assert.match(addWineSource, /SELECT \?, tag_id FROM resolved/);
+  assert.doesNotMatch(addWineSource, /INSERT OR IGNORE INTO wine_tags/);
   assert.match(addWineSource, /persistenceStatements/);
   assert.match(addWineSource, /await database\.batch\(persistenceStatements\)/);
+});
+
+test("tag editing, filtering and removal stay scoped to an explicit available bottle", async () => {
+  const actions = await readFile(new URL("../app/api/actions/route.ts", import.meta.url), "utf8");
+  const bootstrap = await readFile(new URL("../app/api/bootstrap/route.ts", import.meta.url), "utf8");
+  const detail = await readFile(new URL("../app/VinskapetApp.tsx", import.meta.url), "utf8");
+
+  assert.match(actions, /action === "assignTag"[\s\S]*required\(body\.bottleId/);
+  assert.match(actions, /action === "toggleTag"[\s\S]*required\(body\.bottleId/);
+  assert.match(actions, /action === "removeBottle"[\s\S]*required\(body\.bottleId/);
+  assert.match(actions, /WHERE id = \? AND cellar_id = \? AND vintage_id = \? AND status = 'available'/);
+  assert.match(bootstrap, /WHERE bt\.bottle_id = b\.id ORDER BY bt\.tag_id ASC/);
+  assert.match(bootstrap, /tagged_bottle\.status = 'available'/);
+  assert.match(detail, /Merkelapper per flaske/);
+  assert.match(detail, /action: "removeBottle", vintageId: wine\.vintageId, bottleId: removalBottleId/);
 });

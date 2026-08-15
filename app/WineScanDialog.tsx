@@ -94,6 +94,7 @@ type KnownLookup = {
     consumedCount: number;
     latestAdded: string | null;
     vinmonopoletUrl: string | null;
+    tagIds: string[];
   }>;
 };
 type ProductSuggestion = {
@@ -360,14 +361,12 @@ function labelName(type: LabelImageType): string {
 
 function RegistrationTagPicker({
   tags,
-  existingTagIds = [],
   selectedTagIds,
   newTagNames,
   onSelectedTagIdsChange,
   onNewTagNamesChange,
 }: {
   tags: ScanTag[];
-  existingTagIds?: string[];
   selectedTagIds: string[];
   newTagNames: string[];
   onSelectedTagIdsChange: (tagIds: string[]) => void;
@@ -377,19 +376,17 @@ function RegistrationTagPicker({
   const inputId = useId();
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const existingIds = new Set(existingTagIds);
   const selectedIds = new Set(selectedTagIds);
-  const allSelectedIds = [...new Set([...existingTagIds, ...selectedTagIds])];
   const normalizedQuery = normalizeTagQuery(query);
-  const orderedTags = orderTagsForPicker(tags, allSelectedIds);
+  const orderedTags = orderTagsForPicker(tags, selectedTagIds);
   const matchingTags = orderedTags.filter((tag) => (
     !normalizedQuery || normalizeTagQuery(tag.name).includes(normalizedQuery)
   ));
   const exactExistingTag = normalizedQuery ? tags.find((tag) => tagNamesMatch(tag.name, query)) : undefined;
   const exactNewName = normalizedQuery ? newTagNames.find((name) => tagNamesMatch(name, query)) : undefined;
   const selectedTags = orderTagsForPicker(
-    tags.filter((tag) => allSelectedIds.includes(tag.id)),
-    allSelectedIds,
+    tags.filter((tag) => selectedIds.has(tag.id)),
+    selectedTagIds,
   );
   const additionsCount = selectedTagIds.length + newTagNames.length;
   const selectedCount = selectedTags.length + newTagNames.length;
@@ -401,7 +398,6 @@ function RegistrationTagPicker({
   };
 
   const chooseExistingTag = (tag: ScanTag) => {
-    if (existingIds.has(tag.id)) return;
     setError(null);
     if (selectedIds.has(tag.id)) {
       onSelectedTagIdsChange(selectedTagIds.filter((tagId) => tagId !== tag.id));
@@ -415,7 +411,7 @@ function RegistrationTagPicker({
     if (!name) return;
     setError(null);
     if (exactExistingTag) {
-      if (!existingIds.has(exactExistingTag.id) && !selectedIds.has(exactExistingTag.id) && canAddAnother()) {
+      if (!selectedIds.has(exactExistingTag.id) && canAddAnother()) {
         onSelectedTagIdsChange([...selectedTagIds, exactExistingTag.id]);
       }
       setQuery("");
@@ -437,11 +433,9 @@ function RegistrationTagPicker({
         <div><b id={headingId}>Merkelapper</b><small>Valgfritt · organiser vinen med det samme</small></div>
         <strong>{selectedCount} valgt</strong>
       </div>
-      <p className="registration-tag-picker__help">Merkelappene lagres på vinen og gjelder alle flasker med samme årgang.</p>
+      <p className="registration-tag-picker__help">Merkelappene lagres bare på flasken du legger til. Kopierte merkelapper kan fjernes før lagring.</p>
       {selectedCount > 0 && <div className="registration-tag-picker__selected" aria-label="Valgte merkelapper">
-        {selectedTags.map((tag) => existingIds.has(tag.id)
-          ? <span key={tag.id}><span className={`tag-dot tag-dot--${tag.color}`} aria-hidden="true" />{tag.name}<small>allerede lagt til</small></span>
-          : <button type="button" key={tag.id} onClick={() => chooseExistingTag(tag)} aria-label={`Fjern merkelappen ${tag.name}`}><span className={`tag-dot tag-dot--${tag.color}`} aria-hidden="true" />{tag.name}<X aria-hidden="true" /></button>)}
+        {selectedTags.map((tag) => <button type="button" key={tag.id} onClick={() => chooseExistingTag(tag)} aria-label={`Fjern merkelappen ${tag.name}`}><span className={`tag-dot tag-dot--${tag.color}`} aria-hidden="true" />{tag.name}<X aria-hidden="true" /></button>)}
         {newTagNames.map((name) => <button type="button" key={normalizeTagQuery(name)} onClick={() => onNewTagNamesChange(newTagNames.filter((candidate) => !tagNamesMatch(candidate, name)))} aria-label={`Fjern den nye merkelappen ${name}`}><span className="tag-dot tag-dot--burgundy" aria-hidden="true" />{name}<X aria-hidden="true" /></button>)}
       </div>}
       <label className="registration-tag-picker__search" htmlFor={inputId}>
@@ -453,9 +447,8 @@ function RegistrationTagPicker({
       </label>
       {matchingTags.length > 0 && <ul className="registration-tag-picker__list" aria-label="Tilgjengelige merkelapper">
         {matchingTags.map((tag) => {
-          const alreadyAssigned = existingIds.has(tag.id);
-          const selected = alreadyAssigned || selectedIds.has(tag.id);
-          return <li key={tag.id}><button type="button" className={selected ? "selected" : ""} aria-pressed={selected} disabled={alreadyAssigned} onClick={() => chooseExistingTag(tag)}><span className={`tag-dot tag-dot--${tag.color}`} aria-hidden="true" /><span><b>{tag.name}</b><small>{alreadyAssigned ? "Allerede på vinen" : selected ? "Valgt" : `${tag.wineCount} ${tag.wineCount === 1 ? "vin" : "viner"}`}</small></span><span className="registration-tag-picker__check">{selected && <Check aria-hidden="true" />}</span></button></li>;
+          const selected = selectedIds.has(tag.id);
+          return <li key={tag.id}><button type="button" className={selected ? "selected" : ""} aria-pressed={selected} onClick={() => chooseExistingTag(tag)}><span className={`tag-dot tag-dot--${tag.color}`} aria-hidden="true" /><span><b>{tag.name}</b><small>{selected ? "Valgt" : `${tag.wineCount} ${tag.wineCount === 1 ? "vin" : "viner"}`}</small></span><span className="registration-tag-picker__check">{selected && <Check aria-hidden="true" />}</span></button></li>;
         })}
       </ul>}
       {normalizedQuery && !exactExistingTag && !exactNewName && <button className="registration-tag-picker__create" type="button" onClick={addQuery}><Plus aria-hidden="true" /><span><b>Opprett «{query.trim()}»</b><small>Merkelappen opprettes når vinen lagres</small></span><ChevronRight aria-hidden="true" /></button>}
@@ -506,8 +499,10 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
   const [selectedOutWine, setSelectedOutWine] = useState<ScanWine | null>(null);
   const [inventoryQuery, setInventoryQuery] = useState("");
   const [showAllInventory, setShowAllInventory] = useState(false);
+  const [showRemovalBottleSelection, setShowRemovalBottleSelection] = useState(false);
   const [showRemovalReasons, setShowRemovalReasons] = useState(false);
   const [showDrinkConfirmation, setShowDrinkConfirmation] = useState(false);
+  const [selectedRemovalBottleId, setSelectedRemovalBottleId] = useState("");
   const [removalReason, setRemovalReason] = useState<"given_away" | "broken" | "other">("other");
   const [outError, setOutError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -564,8 +559,10 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
     setSelectedOutWine(null);
     setInventoryQuery("");
     setShowAllInventory(false);
+    setShowRemovalBottleSelection(false);
     setShowRemovalReasons(false);
     setShowDrinkConfirmation(false);
+    setSelectedRemovalBottleId("");
     setOutError(null);
     setMessage("");
     setMode("method");
@@ -607,8 +604,10 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
 
   const chooseOutWine = (wine: ScanWine) => {
     setSelectedOutWine(wine);
+    setShowRemovalBottleSelection(false);
     setShowRemovalReasons(false);
     setShowDrinkConfirmation(false);
+    setSelectedRemovalBottleId("");
     setRemovalReason("other");
     setOutError(null);
     setMode("outcome");
@@ -642,12 +641,12 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
       if (result.kind === "known") {
         setProductCache(null);
         setKnown(result);
-        setSelectedTagIds([]);
         setNewTagNames([]);
         const firstVintage = intent === "out"
           ? result.vintages.find((vintage) => vintage.availableCount > 0)
           : result.vintages[0];
         setSelectedVintage(firstVintage?.vintageId ?? "");
+        setSelectedTagIds(firstVintage?.tagIds ?? []);
         setKnownVintageDraft(draftFromKnownVintage(firstVintage));
         setKnownVintageError("");
         setShowNewerVintage(false);
@@ -717,7 +716,7 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
     setKnownVintageDraft(draftFromKnownVintage(vintage));
     setKnownVintageError("");
     setKnownLinkCopyStatus("idle");
-    setSelectedTagIds([]);
+    setSelectedTagIds(vintage.tagIds);
     setNewTagNames([]);
   };
 
@@ -876,7 +875,7 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
         drinkEnd: knownVintageDraft.drinkEnd,
         count: 1,
         ...knownPurchase,
-        tagIds: [...new Set([...(selectedKnownWine?.tagIds ?? []), ...selectedTagIds])],
+        tagIds: selectedTagIds,
         newTagNames,
       });
       await refresh(true);
@@ -1037,11 +1036,11 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
 
   const removeSelected = async (event: FormEvent) => {
     event.preventDefault();
-    if (!selectedOutWine?.availableCount) return;
+    if (!selectedOutWine?.availableBottles.some((bottle) => bottle.bottleId === selectedRemovalBottleId)) return;
     setBusy(true);
     setOutError(null);
     try {
-      await action({ action: "removeBottle", vintageId: selectedOutWine.vintageId, reason: removalReason });
+      await action({ action: "removeBottle", vintageId: selectedOutWine.vintageId, bottleId: selectedRemovalBottleId, reason: removalReason });
       await refresh(true);
       close();
     } catch (error) {
@@ -1209,6 +1208,15 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
           return <label key={vintage.vintageId} className={`${selectedVintage === vintage.vintageId ? "selected" : ""} ${unavailable ? "disabled" : ""}`} aria-label={`Velg årgang ${vintage.vintage}`}><input type="radio" name="known-vintage" checked={selectedVintage === vintage.vintageId} disabled={unavailable} onChange={() => chooseKnownVintage(vintage)} /><span><b>{vintage.vintage}</b><small>{inventoryCopy} · {vintage.drinkEnd ? `drikk innen ${vintage.drinkEnd.slice(0, 4)}` : "ukjent drikkeperiode"}</small></span></label>;
         })}</fieldset>
         {scanIntent === "add" ? <>
+          <div className={`different-vintage ${showNewerVintage ? "different-vintage--open" : ""}`}>
+            <b>Har du en nyere årgang?</b>
+            <p>Hent oppdaterte opplysninger fra Vinmonopolet, eller bruk etikettbilder.</p>
+            {!showNewerVintage ? <div className="button-row"><button className="secondary-button" type="button" onClick={openNewerVintage}><Link2 /> Legg til nyere årgang</button><button className="text-button" type="button" onClick={() => { setShowNewerVintage(false); setMode("labels"); }}><Camera /> Bruk etikettbilder</button></div> : <form className="newer-vintage-link" noValidate onSubmit={(event) => { event.preventDefault(); void identifyVinmonopoletUrl(vinmonopoletUrl, true); }}>
+              <div className="newer-vintage-link__heading"><span className="eyebrow">Nyere årgang</span><b>Hent opplysninger for årgangen</b><small>Kontroller den forhåndsutfylte lenken, eller lim inn en annen.</small></div>
+              <div className="vinmonopolet-url-field"><label htmlFor="newer-vintage-url">Lenke til produktsiden</label><div className="vinmonopolet-url-input-row"><input id="newer-vintage-url" type="url" inputMode="url" autoComplete="url" required value={vinmonopoletUrl} aria-invalid={newerVinmonopoletLocalError || Boolean(vinmonopoletInputError)} aria-describedby={`newer-vintage-url-help${newerVinmonopoletLocalError ? " newer-vintage-url-local-error" : ""}${vinmonopoletInputError ? " newer-vintage-url-error" : ""}${vinmonopoletClipboardStatus ? " newer-vintage-url-status" : ""}`} onPaste={handleVinmonopoletPaste} onChange={(event) => { setVinmonopoletUrl(event.target.value); clearVinmonopoletInputFeedback(); }} placeholder="https://www.vinmonopolet.no/.../p/11750201" /><button type="button" disabled={vinmonopoletPasteBusy} onClick={() => void pasteVinmonopoletUrl()} aria-label="Lim inn Vinmonopolet-lenke fra utklippstavlen" title="Lim inn fra utklippstavlen">{vinmonopoletPasteBusy ? <LoaderCircle className="spin" aria-hidden="true" /> : <ClipboardPaste aria-hidden="true" />}</button></div><small className="vinmonopolet-url-help" id="newer-vintage-url-help">Bruk en full produktlenke fra vinmonopolet.no.</small>{newerVinmonopoletLocalError && <small className="form-error vinmonopolet-url-error" id="newer-vintage-url-local-error" role="alert"><AlertTriangle aria-hidden="true" />Legg inn en gyldig produktside fra Vinmonopolet.</small>}{vinmonopoletInputError && <small className="form-error vinmonopolet-url-error" id="newer-vintage-url-error" role="alert"><AlertTriangle aria-hidden="true" />{vinmonopoletInputError}</small>}{vinmonopoletClipboardStatus && <small className="vinmonopolet-url-help vinmonopolet-url-status" id="newer-vintage-url-status" role="status">{vinmonopoletClipboardStatus}</small>}<span className="sr-only" role="status" aria-live="polite">{vinmonopoletClipboardStatus}</span></div>
+              <div className="button-row"><button className="primary-button" disabled={busy || vinmonopoletPasteBusy || !newerVinmonopoletUrlIsValid}>{busy ? <LoaderCircle className="spin" aria-hidden="true" /> : <Link2 aria-hidden="true" />} Hent opplysninger for årgangen</button><button className="text-button" type="button" onClick={() => { setShowNewerVintage(false); clearVinmonopoletInputFeedback(); }}>Avbryt</button></div>
+            </form>}
+          </div>
           {selectedKnown && <section className="known-vintage-review" aria-labelledby="known-vintage-review-title">
             <div className="known-vintage-review__heading"><b id="known-vintage-review-title">Kontroller årgang og drikkeperiode</b><p>Sjekk opplysningene mot flasken før du legger den til.</p></div>
             <div className="known-vintage-review__fields">
@@ -1229,22 +1237,12 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
           />
           <RegistrationTagPicker
             tags={tags}
-            existingTagIds={selectedKnownWine?.tagIds ?? []}
             selectedTagIds={selectedTagIds}
             newTagNames={newTagNames}
             onSelectedTagIdsChange={setSelectedTagIds}
             onNewTagNamesChange={setNewTagNames}
           />
           <div className="known-actions known-actions--single"><button className="primary-button" type="button" disabled={busy || !selectedKnown} onClick={() => void addKnown()}><Plus /> Legg til flaske</button><button className="text-button" type="button" disabled={!selectedKnownWine} onClick={() => selectedKnown && onOpenWine(selectedKnown.vintageId)}>Se detaljer</button></div>
-          <div className={`different-vintage ${showNewerVintage ? "different-vintage--open" : ""}`}>
-            <b>Har du en nyere årgang?</b>
-            <p>Hent oppdaterte opplysninger fra Vinmonopolet, eller bruk etikettbilder.</p>
-            {!showNewerVintage ? <div className="button-row"><button className="secondary-button" type="button" onClick={openNewerVintage}><Link2 /> Legg til nyere årgang</button><button className="text-button" type="button" onClick={() => { setShowNewerVintage(false); setMode("labels"); }}><Camera /> Bruk etikettbilder</button></div> : <form className="newer-vintage-link" noValidate onSubmit={(event) => { event.preventDefault(); void identifyVinmonopoletUrl(vinmonopoletUrl, true); }}>
-              <div className="newer-vintage-link__heading"><span className="eyebrow">Nyere årgang</span><b>Hent opplysninger for årgangen</b><small>Kontroller den forhåndsutfylte lenken, eller lim inn en annen.</small></div>
-              <div className="vinmonopolet-url-field"><label htmlFor="newer-vintage-url">Lenke til produktsiden</label><div className="vinmonopolet-url-input-row"><input id="newer-vintage-url" type="url" inputMode="url" autoComplete="url" required value={vinmonopoletUrl} aria-invalid={newerVinmonopoletLocalError || Boolean(vinmonopoletInputError)} aria-describedby={`newer-vintage-url-help${newerVinmonopoletLocalError ? " newer-vintage-url-local-error" : ""}${vinmonopoletInputError ? " newer-vintage-url-error" : ""}${vinmonopoletClipboardStatus ? " newer-vintage-url-status" : ""}`} onPaste={handleVinmonopoletPaste} onChange={(event) => { setVinmonopoletUrl(event.target.value); clearVinmonopoletInputFeedback(); }} placeholder="https://www.vinmonopolet.no/.../p/11750201" /><button type="button" disabled={vinmonopoletPasteBusy} onClick={() => void pasteVinmonopoletUrl()} aria-label="Lim inn Vinmonopolet-lenke fra utklippstavlen" title="Lim inn fra utklippstavlen">{vinmonopoletPasteBusy ? <LoaderCircle className="spin" aria-hidden="true" /> : <ClipboardPaste aria-hidden="true" />}</button></div><small className="vinmonopolet-url-help" id="newer-vintage-url-help">Bruk en full produktlenke fra vinmonopolet.no.</small>{newerVinmonopoletLocalError && <small className="form-error vinmonopolet-url-error" id="newer-vintage-url-local-error" role="alert"><AlertTriangle aria-hidden="true" />Legg inn en gyldig produktside fra Vinmonopolet.</small>}{vinmonopoletInputError && <small className="form-error vinmonopolet-url-error" id="newer-vintage-url-error" role="alert"><AlertTriangle aria-hidden="true" />{vinmonopoletInputError}</small>}{vinmonopoletClipboardStatus && <small className="vinmonopolet-url-help vinmonopolet-url-status" id="newer-vintage-url-status" role="status">{vinmonopoletClipboardStatus}</small>}<span className="sr-only" role="status" aria-live="polite">{vinmonopoletClipboardStatus}</span></div>
-              <div className="button-row"><button className="primary-button" disabled={busy || vinmonopoletPasteBusy || !newerVinmonopoletUrlIsValid}>{busy ? <LoaderCircle className="spin" aria-hidden="true" /> : <Link2 aria-hidden="true" />} Hent opplysninger for årgangen</button><button className="text-button" type="button" onClick={() => { setShowNewerVintage(false); clearVinmonopoletInputFeedback(); }}>Avbryt</button></div>
-            </form>}
-          </div>
         </> : <>
           <div className="known-actions known-actions--single"><button className="primary-button" type="button" disabled={!selectedKnownWine || !selectedKnown?.availableCount} onClick={() => selectedKnownWine && chooseOutWine(selectedKnownWine)}><ChevronRight /> Fortsett med denne flasken</button><button className="text-button" type="button" disabled={!selectedKnownWine} onClick={() => selectedKnown && onOpenWine(selectedKnown.vintageId)}>Se detaljer</button></div>
           <div className="different-vintage"><b>Finner du ikke riktig årgang?</b><p>Ta bilde av etiketten eller velg flasken fra vinskapet.</p><div className="button-row"><button className="secondary-button" type="button" onClick={chooseLabelPhoto}><Camera /> Ta etikettbilde</button><button className="text-button" type="button" onClick={openInventory}>Velg fra vinskapet</button></div></div>
@@ -1275,12 +1273,23 @@ export default function WineScanDialog({ cellarId, wines, tags, action, refresh,
           if (showDrinkConfirmation) {
             setShowDrinkConfirmation(false);
             setOutError(null);
+          } else if (showRemovalReasons) {
+            setShowRemovalReasons(false);
+            setShowRemovalBottleSelection(true);
+            setOutError(null);
+          } else if (showRemovalBottleSelection) {
+            setShowRemovalBottleSelection(false);
+            setSelectedRemovalBottleId("");
+            setOutError(null);
           } else {
             setMode(known && code ? "known" : "inventory");
           }
-        }}><ArrowLeft /> {showDrinkConfirmation ? "Tilbake til valg" : "Velg en annen flaske"}</button>
+        }}><ArrowLeft /> {showDrinkConfirmation || showRemovalBottleSelection || showRemovalReasons ? "Tilbake til valg" : "Velg en annen vin"}</button>
         <div className="outcome-wine"><span className={`inventory-match-art inventory-match-art--${selectedOutWine.wineType}`}>{selectedOutWine.imageUrl ? <img src={selectedOutWine.imageUrl} alt="" /> : <WineIcon aria-hidden="true" />}</span><span><small>{selectedOutWine.vintage}</small><b>{selectedOutWine.name}</b><em>{selectedOutWine.producer || "Produsent ikke oppgitt"}</em><strong>{selectedOutWine.availableCount} {selectedOutWine.availableCount === 1 ? "flaske" : "flasker"} på lager</strong></span></div>
-        {showDrinkConfirmation ? <DrinkBottleConfirmation bottles={selectedOutWine.availableBottles} busy={busy} error={outError} onCancel={() => { setShowDrinkConfirmation(false); setOutError(null); }} onConfirm={drinkSelected} /> : !showRemovalReasons ? <div className="outcome-choice"><header><span className="eyebrow">Siste steg</span><h3>Hva skjer med flasken?</h3><p>Velg om den skal registreres som drukket eller bare fjernes fra beholdningen.</p></header><button className="primary-button" type="button" disabled={busy} onClick={() => { setOutError(null); setShowDrinkConfirmation(true); }}><WineIcon /> Drikk flasken</button><button className="secondary-button detail-remove-button" type="button" disabled={busy} onClick={() => setShowRemovalReasons(true)}><Trash2 /> Fjern av en annen grunn</button><button className="text-button" type="button" disabled={busy} onClick={() => onOpenWine(selectedOutWine.vintageId)}>Se detaljer om vinen</button></div> : <form className="scan-remove-form" onSubmit={removeSelected}><div><span className="eyebrow">Fjern flaske</span><h3>Hvorfor fjernes den?</h3><p>Flasken blir ikke registrert som drukket.</p></div><fieldset className="remove-reason-picker"><legend>Velg en grunn</legend>{([['given_away', 'Gitt bort'], ['broken', 'Knust eller skadet'], ['other', 'Annet']] as const).map(([value, label]) => <label key={value} className={removalReason === value ? "selected" : ""}><input type="radio" name="scan-removal-reason" value={value} checked={removalReason === value} onChange={() => { setRemovalReason(value); setOutError(null); }} /><span>{label}</span></label>)}</fieldset><div className="button-row"><button className="text-button" type="button" disabled={busy} onClick={() => setShowRemovalReasons(false)}>Tilbake</button><button className="danger-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Trash2 />} Fjern flasken</button></div></form>}
+        {showDrinkConfirmation ? <DrinkBottleConfirmation bottles={selectedOutWine.availableBottles} tags={tags} busy={busy} error={outError} onCancel={() => { setShowDrinkConfirmation(false); setOutError(null); }} onConfirm={drinkSelected} />
+          : showRemovalBottleSelection ? <DrinkBottleConfirmation bottles={selectedOutWine.availableBottles} tags={tags} mode="remove" busy={false} error={outError} onCancel={() => { setShowRemovalBottleSelection(false); setOutError(null); }} onConfirm={(bottleId) => { setSelectedRemovalBottleId(bottleId); setShowRemovalBottleSelection(false); setShowRemovalReasons(true); setOutError(null); }} />
+          : !showRemovalReasons ? <div className="outcome-choice"><header><span className="eyebrow">Siste steg</span><h3>Hva skjer med flasken?</h3><p>Velg om den skal registreres som drukket eller bare fjernes fra beholdningen.</p></header><button className="primary-button" type="button" disabled={busy} onClick={() => { setOutError(null); setShowDrinkConfirmation(true); }}><WineIcon /> Drikk flasken</button><button className="secondary-button detail-remove-button" type="button" disabled={busy} onClick={() => { setOutError(null); setShowRemovalBottleSelection(true); }}><Trash2 /> Fjern av en annen grunn</button><button className="text-button" type="button" disabled={busy} onClick={() => onOpenWine(selectedOutWine.vintageId)}>Se detaljer om vinen</button></div>
+          : <form className="scan-remove-form" onSubmit={removeSelected}><div><span className="eyebrow">Fjern valgt flaske</span><h3>Hvorfor fjernes den?</h3><p>Flasken blir ikke registrert som drukket. Ingen andre flasker eller merkelapper endres.</p></div><fieldset className="remove-reason-picker"><legend>Velg en grunn</legend>{([['given_away', 'Gitt bort'], ['broken', 'Knust eller skadet'], ['other', 'Annet']] as const).map(([value, label]) => <label key={value} className={removalReason === value ? "selected" : ""}><input type="radio" name="scan-removal-reason" value={value} checked={removalReason === value} onChange={() => { setRemovalReason(value); setOutError(null); }} /><span>{label}</span></label>)}</fieldset><div className="button-row"><button className="text-button" type="button" disabled={busy} onClick={() => { setShowRemovalReasons(false); setShowRemovalBottleSelection(true); }}>Velg en annen flaske</button><button className="danger-button" disabled={busy || !selectedRemovalBottleId}>{busy ? <LoaderCircle className="spin" /> : <Trash2 />} Fjern flasken</button></div></form>}
         {outError && !showDrinkConfirmation && <p className="form-error outcome-error" role="alert"><AlertTriangle />{outError}</p>}
       </div></>}
 
