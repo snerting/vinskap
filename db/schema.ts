@@ -54,6 +54,7 @@ export const invitations = sqliteTable(
     id: text("id").primaryKey(),
     cellarId: text("cellar_id").notNull().references(() => cellars.id, { onDelete: "cascade" }),
     email: text("email"),
+    role: text("role").notNull().default("member"),
     tokenHash: text("token_hash").notNull().unique(),
     status: text("status").notNull().default("pending"),
     expiresAt: text("expires_at").notNull(),

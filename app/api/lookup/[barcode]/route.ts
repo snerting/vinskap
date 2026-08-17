@@ -1,6 +1,6 @@
 import { productProvider, type ProductLookup } from "@/lib/product-provider";
 import { normalizeBarcode } from "@/lib/wine-logic";
-import { ensureAppUser, getAppUser, jsonError, requireMember } from "@/lib/server-auth";
+import { ensureAppUser, getAppUser, jsonError, requireCellarEditor } from "@/lib/server-auth";
 import { WINE_IDENTIFICATION_PROMPT_VERSION, WINE_IDENTIFICATION_SCHEMA_VERSION, normalizeWineIdentification } from "@/lib/wine-identification";
 import {
   missingProductFields,
@@ -227,7 +227,7 @@ export async function GET(request: Request, context: { params: Promise<{ barcode
     const barcode = normalizeBarcode(decodeURIComponent(rawBarcode));
     if (!barcode) return Response.json({ error: "Strekkoden er ugyldig." }, { status: 400 });
     const cellarId = new URL(request.url).searchParams.get("cellar") ?? "";
-    await requireMember(database, user.userId, cellarId);
+    await requireCellarEditor(database, user.userId, cellarId);
 
     const product = await database.prepare(`SELECT id, barcode, name, producer, wine_type AS wineType,
       country, region, grapes_json AS grapesJson, image_url AS imageUrl, data_source AS dataSource, source_url AS sourceUrl
@@ -319,7 +319,7 @@ export async function POST(request: Request, context: { params: Promise<{ barcod
     if (!barcode) return Response.json({ error: "Strekkoden er ugyldig." }, { status: 400 });
     const body = await request.json() as Record<string, unknown>;
     const cellarId = text(body.cellarId, 80);
-    await requireMember(database, user.userId, cellarId);
+    await requireCellarEditor(database, user.userId, cellarId);
     const verdict = body.verdict === "correct" || body.verdict === "incorrect" ? body.verdict : null;
     const cacheVersion = Number(body.cacheVersion);
     if (!verdict || !Number.isInteger(cacheVersion) || cacheVersion < 1) {

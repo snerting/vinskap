@@ -1,7 +1,7 @@
 import { getLabelBucket } from "@/db/runtime";
 import { detectImageMime, extensionForMime, MAX_SERVER_IMAGE_BYTES, sha256Hex } from "@/lib/label-image-security";
 import { normalizeBarcode } from "@/lib/wine-logic";
-import { ensureAppUser, getAppUser, jsonError, requireMember } from "@/lib/server-auth";
+import { ensureAppUser, getAppUser, jsonError, requireCellarEditor } from "@/lib/server-auth";
 
 export const dynamic = "force-dynamic";
 
@@ -32,7 +32,7 @@ export async function POST(request: Request) {
     }
     const form = await request.formData();
     const cellarId = value(form, "cellarId", 80);
-    await requireMember(database, user.userId, cellarId);
+    await requireCellarEditor(database, user.userId, cellarId);
     const rawBarcode = value(form, "barcode", 40);
     const rawLabelSessionId = value(form, "labelSessionId", 60);
     const barcode = rawBarcode ? normalizeBarcode(rawBarcode) : null;

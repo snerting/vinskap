@@ -111,7 +111,7 @@ export async function GET(request: Request) {
       unpricedBottlesResult,
       wineSourcesResult,
     ] = await database.batch([
-      database.prepare(`SELECT u.id, u.email, u.display_name AS displayName, m.joined_at AS joinedAt
+      database.prepare(`SELECT u.id, u.email, u.display_name AS displayName, m.role, m.joined_at AS joinedAt
         FROM memberships m JOIN users u ON u.id = m.user_id
         WHERE m.cellar_id = ? ORDER BY m.joined_at ASC`).bind(cellar.id),
       database.prepare(`SELECT

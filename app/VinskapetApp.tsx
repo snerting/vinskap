@@ -50,6 +50,13 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Image from "next/image";
 import { readClipboardImageFile } from "@/lib/clipboard-image";
+import {
+  accessRoleLabel,
+  canEditCellar,
+  canManageCellarAccess,
+  type CellarRole,
+  type ShareAccessRole,
+} from "@/lib/cellar-access";
 import { blocksWineOverviewImage, prepareLabelImage } from "@/lib/image-quality";
 import { formatPurchasePriceInput, isPartialPurchasePrice, isValidPurchaseDate, isValidPurchasePrice } from "@/lib/purchase";
 import { compareDrinkPriority, getDrinkStatus, type DrinkStatus } from "@/lib/wine-logic";
@@ -100,8 +107,8 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 type AppUser = { id: string; email: string; displayName: string; isDemo: boolean };
-type Cellar = { id: string; name: string; createdBy: string; ownerDisplayName: string; membershipRole: string; role: string; joinedAt: string };
-type Member = { id: string; email: string; displayName: string; joinedAt: string };
+type Cellar = { id: string; name: string; createdBy: string; ownerDisplayName: string; membershipRole: CellarRole; role: CellarRole; joinedAt: string };
+type Member = { id: string; email: string; displayName: string; role: CellarRole; joinedAt: string };
 type Tag = { id: string; name: string; color: string; wineCount: number };
 type UnpricedBottle = {
   bottleId: string;
@@ -451,7 +458,7 @@ function EmptyState({ icon, title, text, action }: { icon: ReactNode; title: str
   );
 }
 
-function WineCard({ wine, onOpen, onDrink }: { wine: Wine; onOpen: () => void; onDrink: () => void }) {
+function WineCard({ wine, canEdit, onOpen, onDrink }: { wine: Wine; canEdit: boolean; onOpen: () => void; onDrink: () => void }) {
   return (
     <article className="wine-card">
       <button className="wine-card__main" type="button" onClick={onOpen} aria-label={`Se ${wine.name} ${wine.vintage}`}>
@@ -466,9 +473,9 @@ function WineCard({ wine, onOpen, onDrink }: { wine: Wine; onOpen: () => void; o
       </button>
       <div className="wine-card__actions">
         <button type="button" className="text-button" onClick={onOpen}>Detaljer</button>
-        <button type="button" className="secondary-button secondary-button--compact" onClick={onDrink} disabled={wine.availableCount < 1}>
+        {canEdit && <button type="button" className="secondary-button secondary-button--compact" onClick={onDrink} disabled={wine.availableCount < 1}>
           <WineIcon aria-hidden="true" /> Drikk én
-        </button>
+        </button>}
       </div>
     </article>
   );
@@ -661,9 +668,10 @@ export default function VinskapetApp() {
   }, [data?.cellar?.id, offline]);
 
   const requestDrink = useCallback((wine: Wine) => {
+    if (!canEditCellar(data?.cellar?.role)) return;
     setDrinkError(null);
     setDrinkTargetVintageId(wine.vintageId);
-  }, []);
+  }, [data?.cellar?.role]);
 
   const drinkWine = useCallback(async (wine: Wine, bottleId: string) => {
     try {
@@ -758,6 +766,9 @@ export default function VinskapetApp() {
     return <CreateCellar user={data.user} action={action} onDone={(cellarId) => void load(false, cellarId)} />;
   }
 
+  const cellarEditable = canEditCellar(data.cellar.role);
+  const cellarOwner = canManageCellarAccess(data.cellar.role);
+
   const drinkTarget = drinkTargetVintageId
     ? data.wines.find((wine) => wine.vintageId === drinkTargetVintageId) ?? null
     : null;
@@ -766,7 +777,7 @@ export default function VinskapetApp() {
     setDrinkTargetVintageId(null);
     setDrinkError(null);
   };
-  const openScanner = () => setScannerOpen(true);
+  const openScanner = () => { if (cellarEditable) setScannerOpen(true); };
   const openWine = (wine: Wine) => {
     setDetailConsumption(null);
     setDetailWine(wine);
@@ -774,7 +785,7 @@ export default function VinskapetApp() {
   const openConsumption = (item: Consumption) => {
     const wine = data.wines.find((candidate) => candidate.vintageId === item.vintageId);
     if (!wine) {
-      setRatingItem(item);
+      if (cellarEditable) setRatingItem(item);
       return;
     }
     setRatingItem(null);
@@ -782,12 +793,12 @@ export default function VinskapetApp() {
     setDetailWine(wine);
   };
   const openRating = (item: Consumption) => {
-    setRatingItem(item);
+    if (cellarEditable) setRatingItem(item);
   };
   const navItems: Array<{ id: Tab; label: string; icon: ReactNode }> = [
     { id: "home", label: "Hjem", icon: <Home aria-hidden="true" /> },
     { id: "wines", label: "Viner", icon: <WineIcon aria-hidden="true" /> },
-    { id: "scan", label: "Skann", icon: <ScanLine aria-hidden="true" /> },
+    ...(cellarEditable ? [{ id: "scan" as const, label: "Skann", icon: <ScanLine aria-hidden="true" /> }] : []),
     { id: "profile", label: "Profil", icon: <UserRound aria-hidden="true" /> },
   ];
 
@@ -814,11 +825,11 @@ export default function VinskapetApp() {
       <aside className="desktop-sidebar" aria-label="Hovednavigasjon">
         <div className="brand-lockup"><span className="brand-mark"><WineIcon aria-hidden="true" /></span><b>Vinskapet</b></div>
         <CellarSelector data={data} onSelect={(cellarId) => void switchCellar(cellarId)} disabled={syncing} />
-        <button className="sidebar-scan-action" type="button" onClick={openScanner}>
+        {cellarEditable && <button className="sidebar-scan-action" type="button" onClick={openScanner}>
           <span className="sidebar-scan-action__icon"><ScanLine aria-hidden="true" /></span>
           <span className="sidebar-scan-action__copy"><b>Skann flaske</b><small>Legg til, drikk eller fjern</small></span>
           <ChevronRight aria-hidden="true" />
-        </button>
+        </button>}
         <nav aria-label="Hovedmeny">
           {navItems.filter((item) => item.id !== "scan").map((item) => (
             <button key={item.id} type="button" className={tab === item.id ? "active" : ""} aria-current={tab === item.id ? "page" : undefined} onClick={() => selectTab(item.id)}>
@@ -850,10 +861,12 @@ export default function VinskapetApp() {
         </header>
 
         <main id="main-content" className="main-content">
-          {tab === "home" && <HomeScreen data={data} syncing={syncing} onRefresh={manualRefresh} onScan={openScanner} onOpen={openWine} onDrink={requestDrink} />}
+          {!cellarEditable && <div className="read-only-banner" role="status"><Info aria-hidden="true" /><span><b>Kun visning</b><small>Du kan se innholdet, men ikke legge til, endre, drikke eller fjerne vin.</small></span></div>}
+          {tab === "home" && <HomeScreen data={data} canEdit={cellarEditable} syncing={syncing} onRefresh={manualRefresh} onScan={openScanner} onOpen={openWine} onDrink={requestDrink} />}
           {tab === "wines" && (
             <InventoryScreen
               data={data}
+              canEdit={cellarEditable}
               inventoryTab={inventoryTab}
               setInventoryTab={setInventoryTab}
               requestedTagId={requestedInventoryTagId}
@@ -866,6 +879,8 @@ export default function VinskapetApp() {
           {tab === "profile" && (
             <ProfileScreen
               data={data}
+              canEdit={cellarEditable}
+              isOwner={cellarOwner}
               action={action}
               refresh={load}
               view={profileView}
@@ -883,7 +898,7 @@ export default function VinskapetApp() {
           )}
         </main>
 
-        <nav className="mobile-nav" aria-label="Hovednavigasjon">
+        <nav className="mobile-nav" aria-label="Hovednavigasjon" style={{ gridTemplateColumns: `repeat(${navItems.length}, 1fr)` }}>
           {navItems.map((item) => (
             <button
               key={item.id}
@@ -906,12 +921,13 @@ export default function VinskapetApp() {
           action={action}
           refresh={load}
           consumption={detailConsumption ? data.consumed.find((item) => item.id === detailConsumption.id) ?? null : null}
+          canEdit={cellarEditable}
           onClose={() => { setDetailWine(null); setDetailConsumption(null); }}
           onDrink={requestDrink}
           onRate={openRating}
         />
       )}
-      {drinkTarget && !ratingItem && (
+      {cellarEditable && drinkTarget && !ratingItem && (
         <DrinkBottleDialog
           wine={drinkTarget}
           tags={data.tags}
@@ -921,7 +937,7 @@ export default function VinskapetApp() {
           onConfirm={(bottleId) => void confirmDrink(drinkTarget, bottleId)}
         />
       )}
-      {ratingItem && <RatingDialog item={ratingItem} action={action} refresh={load} onClose={() => setRatingItem(null)} />}
+      {cellarEditable && ratingItem && <RatingDialog item={ratingItem} action={action} refresh={load} onClose={() => setRatingItem(null)} />}
       {newCellarOpen && (
         <NewCellarDialog
           user={data.user}
@@ -934,7 +950,7 @@ export default function VinskapetApp() {
           }}
         />
       )}
-      {scannerOpen && (
+      {cellarEditable && scannerOpen && (
         <WineScanDialog
           cellarId={data.cellar.id}
           wines={data.wines}
@@ -1048,8 +1064,9 @@ function NewCellarDialog({ user, action, onCreated, onClose }: { user: AppUser; 
   );
 }
 
-function HomeScreen({ data, syncing, onRefresh, onScan, onOpen, onDrink }: {
+function HomeScreen({ data, canEdit, syncing, onRefresh, onScan, onOpen, onDrink }: {
   data: AppData;
+  canEdit: boolean;
   syncing: boolean;
   onRefresh: () => Promise<void>;
   onScan: () => void;
@@ -1143,9 +1160,9 @@ function HomeScreen({ data, syncing, onRefresh, onScan, onOpen, onDrink }: {
           <h1>{greeting()}, {firstName(data.user.displayName)}</h1>
           <p>{focus.length ? `${focus.length} ${focus.length === 1 ? "vin fortjener" : "viner fortjener"} oppmerksomheten din nå.` : "Vinskapet er i fin balanse akkurat nå."}</p>
         </div>
-        <button className="hero-scan-button" type="button" onClick={onScan}>
+        {canEdit && <button className="hero-scan-button" type="button" onClick={onScan}>
           <span><ScanLine aria-hidden="true" /></span><b>Skann flaske</b><small>Legg til, drikk eller fjern</small>
-        </button>
+        </button>}
       </section>
 
       <section className="stat-grid" aria-label="Oversikt">
@@ -1170,13 +1187,13 @@ function HomeScreen({ data, syncing, onRefresh, onScan, onOpen, onDrink }: {
                   <h3>{wine.name}</h3>
                   <p>{wine.producer || "Produsent ikke oppgitt"}</p>
                   <div className="priority-card__footer"><span><CalendarRange aria-hidden="true" /> {drinkWindow(wine)}</span><b>{wine.availableCount} fl.</b></div>
-                  <div className="button-row"><button className="secondary-button" onClick={() => onOpen(wine)}>Se detaljer</button><button className="primary-button" onClick={() => onDrink(wine)}>Drikk én</button></div>
+                  <div className="button-row"><button className="secondary-button" onClick={() => onOpen(wine)}>Se detaljer</button>{canEdit && <button className="primary-button" onClick={() => onDrink(wine)}>Drikk én</button>}</div>
                 </div>
               </article>
             ))}
           </div>
         ) : (
-          <EmptyState icon={<WineIcon />} title="Ingen flasker krever oppmerksomhet" text="Skann en flaske for å få en personlig prioritert oversikt." action={<button className="primary-button" onClick={onScan}><ScanLine /> Skann første flaske</button>} />
+          <EmptyState icon={<WineIcon />} title="Ingen flasker krever oppmerksomhet" text={canEdit ? "Skann en flaske for å få en personlig prioritert oversikt." : "Det er ingen flasker som krever oppmerksomhet akkurat nå."} action={canEdit ? <button className="primary-button" onClick={onScan}><ScanLine /> Skann første flaske</button> : undefined} />
         )}
       </section>
 
@@ -1194,9 +1211,9 @@ function HomeScreen({ data, syncing, onRefresh, onScan, onOpen, onDrink }: {
   );
 }
 
-function InventoryScreen({ data, inventoryTab, setInventoryTab, requestedTagId, onOpen, onOpenConsumed, onDrink, onScan }: {
+function InventoryScreen({ data, canEdit, inventoryTab, setInventoryTab, requestedTagId, onOpen, onOpenConsumed, onDrink, onScan }: {
   data: AppData; inventoryTab: InventoryTab; setInventoryTab: (tab: InventoryTab) => void; onOpen: (wine: Wine) => void;
-  requestedTagId?: string | null; onOpenConsumed: (item: Consumption) => void; onDrink: (wine: Wine) => void; onScan: () => void;
+  canEdit: boolean; requestedTagId?: string | null; onOpenConsumed: (item: Consumption) => void; onDrink: (wine: Wine) => void; onScan: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
@@ -1238,7 +1255,7 @@ function InventoryScreen({ data, inventoryTab, setInventoryTab, requestedTagId, 
 
   return (
     <div className="page inventory-page">
-      <header className="page-heading"><div><span className="eyebrow">{data.cellar?.name}</span><h1>Viner</h1><p>Finn det du har – og det du likte.</p></div><button className="primary-button desktop-only" onClick={onScan}><ScanLine /> Skann flaske</button></header>
+      <header className="page-heading"><div><span className="eyebrow">{data.cellar?.name}</span><h1>Viner</h1><p>Finn det du har – og det du likte.</p></div>{canEdit && <button className="primary-button desktop-only" onClick={onScan}><ScanLine /> Skann flaske</button>}</header>
       <div className="segmented" role="tablist" aria-label="Vinoversikt">
         <button role="tab" aria-selected={inventoryTab === "available"} className={inventoryTab === "available" ? "active" : ""} onClick={() => setInventoryTab("available")}>På lager <span>{data.stats.available}</span></button>
         <button role="tab" aria-selected={inventoryTab === "consumed"} className={inventoryTab === "consumed" ? "active" : ""} onClick={() => setInventoryTab("consumed")}>Drukket <span>{data.stats.consumed}</span></button>
@@ -1265,11 +1282,11 @@ function InventoryScreen({ data, inventoryTab, setInventoryTab, requestedTagId, 
             </div>
           </fieldset>}
           <div className="result-summary"><p className="result-count">{filtered.length} {filtered.length === 1 ? "vin" : "viner"}</p>{hasActiveFilters && <button className="text-button" type="button" onClick={resetFilters}><RotateCcw /> Nullstill filtre</button>}</div>
-          {filtered.length ? <div className="wine-list">{filtered.map((wine) => <WineCard key={wine.vintageId} wine={wine} onOpen={() => onOpen(wine)} onDrink={() => onDrink(wine)} />)}</div> : <EmptyState icon={<PackageOpen />} title="Ingen viner passer filtrene" text="Juster søket eller nullstill filtrene." action={<button className="secondary-button" onClick={resetFilters}>Nullstill filtre</button>} />}
+          {filtered.length ? <div className="wine-list">{filtered.map((wine) => <WineCard key={wine.vintageId} wine={wine} canEdit={canEdit} onOpen={() => onOpen(wine)} onDrink={() => onDrink(wine)} />)}</div> : <EmptyState icon={<PackageOpen />} title="Ingen viner passer filtrene" text="Juster søket eller nullstill filtrene." action={<button className="secondary-button" onClick={resetFilters}>Nullstill filtre</button>} />}
         </>
       ) : (
         <>
-          <div className="history-hint"><Info aria-hidden="true" /><span><b>{consumed.filter((item) => !item.rating).length} uvurderte viner</b><small>Legg til en vurdering når det passer.</small></span></div>
+          {canEdit && <div className="history-hint"><Info aria-hidden="true" /><span><b>{consumed.filter((item) => !item.rating).length} uvurderte viner</b><small>Legg til en vurdering når det passer.</small></span></div>}
           {consumed.length ? <div className="history-list">{consumed.map((item) => (
             <button className="history-card" key={item.id} onClick={() => onOpenConsumed(item)} aria-label={`Se detaljer og vurdering for ${item.name} ${item.vintage}, ${item.rating ? `${item.rating} av 5 stjerner` : "ikke vurdert"}`}>
               <WineArtwork wine={{ ...item, name: item.name }} size="small" />
@@ -1448,7 +1465,7 @@ function dateInputValue(value: string): string {
   return isValidPurchaseDate(candidate) ? candidate : "";
 }
 
-function BottleInfoCard({ bottle, index, action, refresh }: { bottle: AvailableBottle; index: number; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void> }) {
+function BottleInfoCard({ bottle, index, canEdit, action, refresh }: { bottle: AvailableBottle; index: number; canEdit: boolean; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void> }) {
   const initialDetails = useMemo(() => ({
     purchaseDate: dateInputValue(bottle.purchaseDate),
     addedDate: dateInputValue(bottle.addedAt),
@@ -1518,7 +1535,7 @@ function BottleInfoCard({ bottle, index, action, refresh }: { bottle: AvailableB
     <article className={`bottle-info-card ${editing ? "is-editing" : ""}`}>
       <div className="bottle-info-card__heading">
         <span><b>Flaske {index + 1}</b><small>{displayPrice(bottle.priceNokOre)}</small></span>
-        {!editing && <button ref={editButtonRef} className="text-button bottle-price-edit-button" type="button" onClick={startEditing} aria-label={`Rediger opplysninger for flaske ${index + 1}`}><Pencil aria-hidden="true" /> Rediger flaske</button>}
+        {canEdit && !editing && <button ref={editButtonRef} className="text-button bottle-price-edit-button" type="button" onClick={startEditing} aria-label={`Rediger opplysninger for flaske ${index + 1}`}><Pencil aria-hidden="true" /> Rediger flaske</button>}
       </div>
       <dl><div><dt>Kjøpt</dt><dd>{displayDate(bottle.purchaseDate)}</dd></div><div><dt>Lagt til</dt><dd>{displayDate(bottle.addedAt)} av {bottle.addedBy}</dd></div></dl>
       {editing && <form className="bottle-price-form bottle-details-form" onSubmit={save} aria-busy={busy}>
@@ -1607,7 +1624,7 @@ function AccountingActivityDialog({ activity, onClose }: { activity: AccountingA
   );
 }
 
-function WineAccounting({ data, action, refresh }: { data: AppData; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void> }) {
+function WineAccounting({ data, canEdit, action, refresh }: { data: AppData; canEdit: boolean; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void> }) {
   const [period, setPeriod] = useState<AccountingPeriod>("all");
   const [showUnpriced, setShowUnpriced] = useState(false);
   const [selectedActivity, setSelectedActivity] = useState<AccountingActivity | null>(null);
@@ -1630,15 +1647,17 @@ function WineAccounting({ data, action, refresh }: { data: AppData; action: <T>(
       </div>
       <div className="accounting-chart-heading"><div><b>Beløp og aktivitet</b><small>Linjene viser månedsverdier. Prikkene viser når flasker ble lagt til eller drukket.</small></div><div className="accounting-legend" aria-label="Forklaring"><span><i className="inventory" /> På lager</span><span><i className="consumed" /> Drukket verdi</span><span><i className="added-event" /> Lagt til</span><span><i className="consumed-event" /> Drukket</span></div></div>
       <AccountingChart points={points} activities={activities} onSelectActivity={setSelectedActivity} />
-      {unpricedCount > 0 && <div className="accounting-note"><Info aria-hidden="true" /><span><b>{unpricedCount} {unpricedCount === 1 ? "flaske mangler" : "flasker mangler"} pris</b><small>Disse er ikke med i beløpene ennå.</small></span><button className="secondary-button secondary-button--compact" type="button" onClick={() => setShowUnpriced(true)}>Finn flaskene</button></div>}
+      {unpricedCount > 0 && <div className="accounting-note"><Info aria-hidden="true" /><span><b>{unpricedCount} {unpricedCount === 1 ? "flaske mangler" : "flasker mangler"} pris</b><small>Disse er ikke med i beløpene ennå.</small></span>{canEdit && <button className="secondary-button secondary-button--compact" type="button" onClick={() => setShowUnpriced(true)}>Finn flaskene</button>}</div>}
       {showUnpriced && <UnpricedBottlesDialog bottles={data.accounting.unpricedBottles} action={action} refresh={refresh} onClose={() => setShowUnpriced(false)} />}
       {selectedActivity && <AccountingActivityDialog activity={selectedActivity} onClose={() => setSelectedActivity(null)} />}
     </section>
   );
 }
 
-function ProfileScreen({ data, action, refresh, view, onOpenTags, onBackFromTags, onShowTaggedWines, theme, setTheme, canInstall, onInstall, onSwitch, onCreate, switching }: {
+function ProfileScreen({ data, canEdit, isOwner, action, refresh, view, onOpenTags, onBackFromTags, onShowTaggedWines, theme, setTheme, canInstall, onInstall, onSwitch, onCreate, switching }: {
   data: AppData;
+  canEdit: boolean;
+  isOwner: boolean;
   action: <T>(payload: Record<string, unknown>) => Promise<T>;
   refresh: (quiet?: boolean) => Promise<void>;
   view: ProfileView;
@@ -1654,20 +1673,39 @@ function ProfileScreen({ data, action, refresh, view, onOpenTags, onBackFromTags
   switching: boolean;
 }) {
   const [email, setEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState<ShareAccessRole>("member");
   const [inviteLink, setInviteLink] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [busyMemberId, setBusyMemberId] = useState<string | null>(null);
+  const [memberError, setMemberError] = useState<string | null>(null);
+  const [memberStatus, setMemberStatus] = useState("");
   const tagCardRef = useRef<HTMLButtonElement | null>(null);
   const profileScrollPositionRef = useRef(0);
   const tagSummary = countTags(data.tags);
   const createInvite = async (event: FormEvent) => {
     event.preventDefault(); setBusy(true);
     try {
-      const result = await action<{ token: string }>({ action: "invite", email });
+      const result = await action<{ token: string }>({ action: "invite", email, role: inviteRole });
       setInviteLink(`${window.location.origin}/?invite=${result.token}`);
     } finally { setBusy(false); }
   };
   const copy = async () => { if (!inviteLink) return; await navigator.clipboard.writeText(inviteLink); setCopied(true); window.setTimeout(() => setCopied(false), 1800); };
+  const changeMemberRole = async (member: Member, role: ShareAccessRole) => {
+    if (!isOwner || member.role === "owner" || member.role === role) return;
+    setBusyMemberId(member.id);
+    setMemberError(null);
+    setMemberStatus("");
+    try {
+      await action({ action: "updateMemberRole", memberId: member.id, role });
+      await refresh(true);
+      setMemberStatus(`${member.displayName} har nå tilgangsnivået «${accessRoleLabel(role)}».`);
+    } catch (caught) {
+      setMemberError(caught instanceof Error ? caught.message : "Tilgangen kunne ikke endres.");
+    } finally {
+      setBusyMemberId(null);
+    }
+  };
   const openTags = () => {
     profileScrollPositionRef.current = window.scrollY;
     onOpenTags();
@@ -1680,7 +1718,7 @@ function ProfileScreen({ data, action, refresh, view, onOpenTags, onBackFromTags
     });
   };
 
-  if (view === "tags") {
+  if (view === "tags" && canEdit) {
     return (
       <TagManagerScreen
         key={data.cellar?.id}
@@ -1700,7 +1738,7 @@ function ProfileScreen({ data, action, refresh, view, onOpenTags, onBackFromTags
       <div className="profile-grid">
         {canInstall && <section className="profile-card install-card"><div className="card-title"><span><Download /></span><div><span className="eyebrow">På denne enheten</span><h2>Bruk Vinskapet som app</h2></div></div><p>Åpne Vinskapet direkte fra startskjermen og få en mer app-lignende opplevelse.</p><button className="primary-button" type="button" onClick={() => void onInstall()}><Download /> Installer app</button></section>}
         <section className="profile-card account-card"><span className="large-avatar">{data.user.displayName.slice(0, 1).toUpperCase()}</span><div><span className="eyebrow">Din konto</span><h2>{data.user.displayName}</h2><p>{data.user.email}</p>{data.user.isDemo && <span className="demo-badge">Prøvevinskap</span>}</div><a className="secondary-button" href="/signout-with-chatgpt?return_to=%2F">Logg ut</a></section>
-        <WineAccounting data={data} action={action} refresh={refresh} />
+        <WineAccounting data={data} canEdit={canEdit} action={action} refresh={refresh} />
         <section className="profile-card cellars-card">
           <div className="card-title"><span><WineIcon /></span><div><span className="eyebrow">Vinskap</span><h2>Dine vinskap</h2></div></div>
           <p>Velg hvilket vinskap du vil bruke. Haken viser hvilket som er aktivt.</p>
@@ -1727,27 +1765,29 @@ function ProfileScreen({ data, action, refresh, view, onOpenTags, onBackFromTags
             {[...data.members]
               .sort((left, right) => Number(right.id === data.cellar?.createdBy) - Number(left.id === data.cellar?.createdBy))
               .map((member) => {
-                const isOwner = member.id === data.cellar?.createdBy;
+                const memberIsOwner = member.id === data.cellar?.createdBy;
                 return (
                   <li key={member.id}>
                     <span className="avatar">{member.displayName.slice(0, 1).toUpperCase()}</span>
                     <span><b>{member.displayName}</b><small>{member.email}</small></span>
                     <span className="member-list__badges">
-                      <em className={isOwner ? "member-list__owner" : ""}>{isOwner ? "Eier" : "Medlem"}</em>
+                      {isOwner && !memberIsOwner ? <label className="member-access-control"><span className="sr-only">Tilgang for {member.displayName}</span><select value={member.role === "viewer" ? "viewer" : "member"} disabled={busyMemberId === member.id} onChange={(event) => void changeMemberRole(member, event.target.value as ShareAccessRole)}><option value="member">Kan administrere</option><option value="viewer">Kun visning</option></select>{busyMemberId === member.id && <LoaderCircle className="spin" aria-hidden="true" />}</label> : <em className={memberIsOwner ? "member-list__owner" : member.role === "viewer" ? "member-list__viewer" : ""}>{accessRoleLabel(memberIsOwner ? "owner" : member.role)}</em>}
                       {member.id === data.user.id && <em className="member-list__self">Deg</em>}
                     </span>
                   </li>
                 );
               })}
           </ul>
+          {memberError && <p className="form-error" role="alert"><AlertTriangle aria-hidden="true" />{memberError}</p>}
+          {memberStatus && <p className="sr-only" role="status" aria-live="polite">{memberStatus}</p>}
         </section>
         <section className="profile-card theme-card"><div className="card-title"><span>{theme === "dark" ? <Moon /> : <Sun />}</span><div><span className="eyebrow">Utseende</span><h2>Velg tema</h2></div></div><div className="theme-choice" role="group" aria-label="Velg lyst eller mørkt tema"><button type="button" className={theme === "light" ? "selected" : ""} aria-pressed={theme === "light"} onClick={() => setTheme("light")}><Sun /><span><b>Lyst</b><small>Rolig og luftig</small></span>{theme === "light" && <Check />}</button><button type="button" className={theme === "dark" ? "selected" : ""} aria-pressed={theme === "dark"} onClick={() => setTheme("dark")}><Moon /><span><b>Mørkt</b><small>Behagelig i dempet lys</small></span>{theme === "dark" && <Check />}</button></div></section>
-        <button ref={tagCardRef} className="profile-card tag-library-card" type="button" onClick={openTags} aria-label={`Administrer merkelapper. ${tagSummary.total} totalt, ${tagSummary.unused} uten viner.`}>
+        {canEdit ? <button ref={tagCardRef} className="profile-card tag-library-card" type="button" onClick={openTags} aria-label={`Administrer merkelapper. ${tagSummary.total} totalt, ${tagSummary.unused} uten viner.`}>
           <div className="card-title"><span><Tags aria-hidden="true" /></span><div className="tag-library-card__title"><span className="eyebrow">Organisering</span><strong>Merkelapper</strong></div></div>
           <span className="tag-library-card__summary"><b>{tagSummary.total} {tagSummary.total === 1 ? "merkelapp" : "merkelapper"}</b><small>{tagSummary.total === 0 ? "Ingen opprettet ennå" : tagSummary.unused ? `${tagSummary.unused} uten viner` : "Alle er i bruk"}</small></span>
           <span className="tag-library-card__action">Administrer <ChevronRight aria-hidden="true" /></span>
-        </button>
-        <section className="profile-card invite-card"><div className="card-title"><span><Share2 /></span><div><span className="eyebrow">Inviter et medlem</span><h2>Del vinskapet</h2></div></div><p>Lenken er gyldig i syv dager og kan bare brukes av e-postadressen du oppgir.</p><form onSubmit={createInvite}><label>E-postadresse<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="navn@eksempel.no" required /></label><button className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Share2 />} Lag invitasjon</button></form>{inviteLink && <div className="invite-link" role="status"><CircleCheck /><span><b>Invitasjonen er klar</b><small>Send lenken til {email}.</small></span><button className="secondary-button" onClick={copy}>{copied ? <Check /> : <Copy />}{copied ? "Kopiert" : "Kopier"}</button></div>}</section>
+        </button> : <section className="profile-card tag-library-card tag-library-card--read-only"><div className="card-title"><span><Tags aria-hidden="true" /></span><div className="tag-library-card__title"><span className="eyebrow">Organisering</span><strong>Merkelapper</strong></div></div><span className="tag-library-card__summary"><b>{tagSummary.total} {tagSummary.total === 1 ? "merkelapp" : "merkelapper"}</b><small>Merkelappene vises på flaskene</small></span></section>}
+        {isOwner && <section className="profile-card invite-card"><div className="card-title"><span><Share2 /></span><div><span className="eyebrow">Inviter et medlem</span><h2>Del vinskapet</h2></div></div><p>Lenken er gyldig i syv dager og kan bare brukes av e-postadressen du oppgir.</p><form onSubmit={createInvite}><label>E-postadresse<input type="email" value={email} onChange={(event) => { setEmail(event.target.value); setInviteLink(null); }} placeholder="navn@eksempel.no" required /></label><fieldset className="permission-choice"><legend>Tilgang</legend><label><input type="radio" name="invite-role" value="member" checked={inviteRole === "member"} onChange={() => { setInviteRole("member"); setInviteLink(null); }} /><span><b>Kan administrere</b><small>Legge til, endre, drikke og fjerne vin</small></span></label><label><input type="radio" name="invite-role" value="viewer" checked={inviteRole === "viewer"} onChange={() => { setInviteRole("viewer"); setInviteLink(null); }} /><span><b>Kun visning</b><small>Kan bare se innholdet i vinskapet</small></span></label></fieldset><button className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Share2 />} Lag invitasjon</button></form>{inviteLink && <div className="invite-link" role="status"><CircleCheck /><span><b>Invitasjonen er klar</b><small>{email} får «{accessRoleLabel(inviteRole)}».</small></span><button className="secondary-button" onClick={copy}>{copied ? <Check /> : <Copy />}{copied ? "Kopiert" : "Kopier"}</button></div>}</section>}
         <section className="profile-card data-card"><div className="card-title"><span><RefreshCw /></span><div><span className="eyebrow">Lagring</span><h2>Alt er lagret</h2></div></div><p>Endringene dine lagres automatisk og vises for alle som har tilgang til vinskapet.</p><small>Sist lagret {data.syncedAt ? displayDate(data.syncedAt) : "nå"}</small></section>
       </div>
     </div>
@@ -2188,7 +2228,7 @@ function WineEditForm({ wine, busy, error, onClearError, onCancel, onSave }: { w
   </form>;
 }
 
-function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClose, onDrink, onRate }: { wine: Wine; cellarId: string; tags: Tag[]; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void>; consumption?: Consumption | null; onClose: () => void; onDrink: (wine: Wine) => void; onRate: (item: Consumption) => void }) {
+function WineDetail({ wine, cellarId, tags, canEdit, action, refresh, consumption, onClose, onDrink, onRate }: { wine: Wine; cellarId: string; tags: Tag[]; canEdit: boolean; action: <T>(payload: Record<string, unknown>) => Promise<T>; refresh: (quiet?: boolean) => Promise<void>; consumption?: Consumption | null; onClose: () => void; onDrink: (wine: Wine) => void; onRate: (item: Consumption) => void }) {
   const [editing, setEditing] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -2513,7 +2553,7 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
           <div className="detail-count"><b>{wine.availableCount}</b><span>flasker på lager</span></div>
         </div>
       </div>
-      <section className="detail-image-manager" aria-label="Bilde av vinen">
+      {canEdit && <section className="detail-image-manager" aria-label="Bilde av vinen">
         <div><b>Bilde av vinen</b><small>JPEG, PNG eller WebP · maks 12 MB</small></div>
         <div className="detail-image-manager__actions">
           <label className={`secondary-button detail-image-upload ${imageBusy ? "disabled" : ""}`}>
@@ -2524,10 +2564,10 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
           {wine.imageUrl && <button className="text-button" type="button" disabled={imageBusy} onClick={() => void removeImage()}><ImageOff /> Fjern bilde</button>}
         </div>
         {imageError && <p className="form-error" role="alert"><AlertTriangle />{imageError}</p>}
-      </section>
-      {editing ? <WineEditForm wine={wine} busy={busy} error={editError} onClearError={() => setEditError(null)} onCancel={() => { setEditError(null); setEditing(false); }} onSave={(nextForm) => void save(nextForm)} /> : <>
+      </section>}
+      {editing && canEdit ? <WineEditForm wine={wine} busy={busy} error={editError} onClearError={() => setEditError(null)} onCancel={() => { setEditError(null); setEditing(false); }} onSave={(nextForm) => void save(nextForm)} /> : <>
         <div className="detail-facts"><div><CalendarRange aria-hidden="true" /><span><small>Anbefalt periode</small><b>{drinkWindow(wine)}</b>{drinkIsAiGenerated && <AiOriginBadge manuallyUpdated={drinkWasManuallyUpdated} />}</span></div><div><MapPin aria-hidden="true" /><span><small>Opprinnelse</small><b>{[wine.region, wine.country].filter(Boolean).join(", ") || "Ikke oppgitt"}</b></span></div><div><Grape aria-hidden="true" /><span><small>Druer</small><b>{wine.grapes.join(", ") || "Ikke oppgitt"}</b></span></div></div>
-        {consumption && <ConsumptionReview item={consumption} onRate={() => onRate(consumption)} />}
+        {consumption && <ConsumptionReview item={consumption} canEdit={canEdit} onRate={() => onRate(consumption)} />}
         {hasWineProfile && <section className="detail-section wine-profile-section" aria-labelledby="wine-profile-heading">
           <div className="section-heading"><div><span className="eyebrow">Smaksprofil og servering</span><h3 id="wine-profile-heading">Hva vinen passer til</h3></div>{profileIsAiGenerated && <AiOriginBadge manuallyUpdated={profileWasManuallyUpdated} />}</div>
           {!hasWineProfileData && <p className="wine-profile-empty">Profilopplysningene er fjernet manuelt. De kan legges inn igjen via Rediger.</p>}
@@ -2547,7 +2587,7 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
           <button className="detail-more-toggle" type="button" aria-expanded={showMoreInfo} aria-controls="wine-more-info" onClick={() => setShowMoreInfo((current) => !current)}><span><Info aria-hidden="true" /><span><b>Mer info</b><small>Kjøp, datoer og registrerte opplysninger</small></span></span><ChevronDown className={showMoreInfo ? "open" : ""} aria-hidden="true" /></button>
           {showMoreInfo && <section className="detail-more-panel" id="wine-more-info" aria-label="Mer informasjon om vinen">
             <div className="detail-more-heading"><span className="eyebrow">Flaskene på lager</span><h3>Kjøp og registrering</h3></div>
-            {wine.availableBottles?.length ? <div className="bottle-info-list">{wine.availableBottles.map((bottle, index) => <BottleInfoCard bottle={bottle} index={index} action={action} refresh={refresh} key={bottle.bottleId} />)}</div> : <p className="detail-more-empty">Ingen kjøpsopplysninger er registrert for flaskene på lager.</p>}
+            {wine.availableBottles?.length ? <div className="bottle-info-list">{wine.availableBottles.map((bottle, index) => <BottleInfoCard bottle={bottle} index={index} canEdit={canEdit} action={action} refresh={refresh} key={bottle.bottleId} />)}</div> : <p className="detail-more-empty">Ingen kjøpsopplysninger er registrert for flaskene på lager.</p>}
             <div className="detail-more-heading detail-more-heading--record"><span className="eyebrow">Om vinen</span><h3>Registrerte opplysninger</h3></div>
             <dl className="wine-record-list">
               {publicBarcode && <div><dt>Strekkode</dt><dd>{publicBarcode}</dd></div>}
@@ -2561,7 +2601,7 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
         </div>
         <section className="detail-section tag-section">
           <div className="section-heading tag-section-heading"><div><span className="eyebrow">Organiser flaskene</span><h3>Merkelapper per flaske</h3></div></div>
-          <p className="tag-section-intro">Hver flaske har egne merkelapper. Endringer på én flaske påvirker ikke de andre.</p>
+          <p className="tag-section-intro">{canEdit ? "Hver flaske har egne merkelapper. Endringer på én flaske påvirker ikke de andre." : "Hver flaske kan ha egne merkelapper."}</p>
           {wine.availableBottles.length > 0 ? <div className="bottle-tag-list">{wine.availableBottles.map((bottle, index) => {
             const bottleTags = orderTagsForPicker(tags.filter((tag) => bottle.tagIds.includes(tag.id)), bottle.tagIds);
             const visibleTags = bottleTags.slice(0, 4);
@@ -2572,11 +2612,11 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
                 {bottleTags.length > visibleTags.length && <span className="tag-selection-more">+{bottleTags.length - visibleTags.length} flere</span>}
                 {!bottleTags.length && <p>Ingen merkelapper valgt.</p>}
               </div>
-              <button className="secondary-button tag-picker-trigger" type="button" aria-expanded={showTagPicker && tagBottleId === bottle.bottleId} aria-controls={`tag-picker-${wine.vintageId}`} onClick={(event) => openTagPicker(bottle.bottleId, event.currentTarget)}><Tags aria-hidden="true" /> {bottleTags.length ? "Endre" : "Legg til"}</button>
+              {canEdit && <button className="secondary-button tag-picker-trigger" type="button" aria-expanded={showTagPicker && tagBottleId === bottle.bottleId} aria-controls={`tag-picker-${wine.vintageId}`} onClick={(event) => openTagPicker(bottle.bottleId, event.currentTarget)}><Tags aria-hidden="true" /> {bottleTags.length ? "Endre" : "Legg til"}</button>}
             </article>;
           })}</div> : <p className="detail-more-empty">Det er ingen flasker på lager å merke.</p>}
         </section>
-        {showAddForm && <form className="detail-add-form" id="detail-add-panel" ref={addFormRef} role="region" aria-labelledby="detail-add-heading" onSubmit={add}>
+        {canEdit && showAddForm && <form className="detail-add-form" id="detail-add-panel" ref={addFormRef} role="region" aria-labelledby="detail-add-heading" onSubmit={add}>
           <div className="detail-add-form__heading"><span className="eyebrow">Ny flaske</span><h3 id="detail-add-heading" tabIndex={-1}>Legg til i vinskapet</h3><p>Datoen er satt til i dag. Pris er valgfritt.</p></div>
           <PurchaseFields
             {...purchase}
@@ -2587,7 +2627,7 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
           />
           <div className="button-row"><button className="text-button" type="button" onClick={() => setShowAddForm(false)} disabled={busy}>Avbryt</button><button className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Plus />} Legg til flaske</button></div>
         </form>}
-        {showRemoveForm && <form className="detail-remove-form" id="detail-remove-panel" ref={removeFormRef} role="region" aria-labelledby="detail-remove-heading" onSubmit={removeBottle}>
+        {canEdit && showRemoveForm && <form className="detail-remove-form" id="detail-remove-panel" ref={removeFormRef} role="region" aria-labelledby="detail-remove-heading" onSubmit={removeBottle}>
           <div className="detail-remove-form__heading"><span className="eyebrow">Fjern flaske</span><h3 id="detail-remove-heading" tabIndex={-1}>Fjern én fra beholdningen?</h3><p>Velg den konkrete flasken. Merkelapper på de andre flaskene påvirkes ikke.</p></div>
           <fieldset className="bottle-choice-list" disabled={busy}>
             <legend>Hvilken flaske skal fjernes?</legend>
@@ -2612,20 +2652,20 @@ function WineDetail({ wine, cellarId, tags, action, refresh, consumption, onClos
           {removeError && <p className="form-error" role="alert"><AlertTriangle />{removeError}</p>}
           <div className="button-row"><button className="text-button" type="button" onClick={() => setShowRemoveForm(false)} disabled={busy}>Avbryt</button><button className="danger-button" disabled={busy || !removalBottleId}>{busy ? <LoaderCircle className="spin" /> : <Trash2 />} Fjern flaske</button></div>
         </form>}
-        <div className="detail-actions"><button className="secondary-button" type="button" onClick={() => { setShowAddForm(false); setShowRemoveForm(false); setEditError(null); setEditing(true); }}><Pencil aria-hidden="true" /> Rediger</button><button className="secondary-button" type="button" aria-expanded={showAddForm} aria-controls="detail-add-panel" onClick={() => showAddForm ? setShowAddForm(false) : openAddForm()} disabled={busy}>{showAddForm ? <X aria-hidden="true" /> : <Plus aria-hidden="true" />} {showAddForm ? "Lukk" : "Legg til"}</button><button className="secondary-button detail-remove-button" type="button" aria-expanded={showRemoveForm} aria-controls="detail-remove-panel" onClick={() => showRemoveForm ? setShowRemoveForm(false) : openRemoveForm()} disabled={busy || !wine.availableCount}>{showRemoveForm ? <X aria-hidden="true" /> : <Trash2 aria-hidden="true" />} {showRemoveForm ? "Lukk" : "Fjern"}</button><button className="primary-button" type="button" onClick={() => void onDrink(wine)} disabled={!wine.availableCount}><WineIcon aria-hidden="true" /> Drikk én</button></div>
+        {canEdit && <div className="detail-actions"><button className="secondary-button" type="button" onClick={() => { setShowAddForm(false); setShowRemoveForm(false); setEditError(null); setEditing(true); }}><Pencil aria-hidden="true" /> Rediger</button><button className="secondary-button" type="button" aria-expanded={showAddForm} aria-controls="detail-add-panel" onClick={() => showAddForm ? setShowAddForm(false) : openAddForm()} disabled={busy}>{showAddForm ? <X aria-hidden="true" /> : <Plus aria-hidden="true" />} {showAddForm ? "Lukk" : "Legg til"}</button><button className="secondary-button detail-remove-button" type="button" aria-expanded={showRemoveForm} aria-controls="detail-remove-panel" onClick={() => showRemoveForm ? setShowRemoveForm(false) : openRemoveForm()} disabled={busy || !wine.availableCount}>{showRemoveForm ? <X aria-hidden="true" /> : <Trash2 aria-hidden="true" />} {showRemoveForm ? "Lukk" : "Fjern"}</button><button className="primary-button" type="button" onClick={() => void onDrink(wine)} disabled={!wine.availableCount}><WineIcon aria-hidden="true" /> Drikk én</button></div>}
       </>}
       </>}
     </Modal>
   );
 }
 
-function ConsumptionReview({ item, onRate }: { item: Consumption; onRate: () => void }) {
+function ConsumptionReview({ item, canEdit, onRate }: { item: Consumption; canEdit: boolean; onRate: () => void }) {
   const headingId = `consumption-review-${item.id}`;
   return (
     <section className="detail-section consumption-review" aria-labelledby={headingId}>
       <div className="consumption-review__heading">
         <div><span className="eyebrow">Drukket {displayDate(item.consumedAt)}</span><h3 id={headingId}>Vurdering</h3><small>Registrert av {item.consumedBy}</small></div>
-        <button className="secondary-button secondary-button--compact" type="button" onClick={onRate}><Pencil aria-hidden="true" /> {item.rating ? "Rediger" : "Legg til"}</button>
+        {canEdit && <button className="secondary-button secondary-button--compact" type="button" onClick={onRate}><Pencil aria-hidden="true" /> {item.rating ? "Rediger" : "Legg til"}</button>}
       </div>
       <div className="consumption-review__score">
         <span className="consumption-review__stars" aria-label={item.rating ? `${item.rating} av 5 stjerner` : "Ikke vurdert"}>

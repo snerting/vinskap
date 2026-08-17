@@ -85,6 +85,13 @@
       "when": 1786814177003,
       "tag": "0011_light_maverick",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1786954812931,
+      "tag": "0012_slow_frog_thor",
+      "breakpoints": true
     }
   ]
 }

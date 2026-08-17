@@ -1,5 +1,6 @@
 import { getChatGPTUser, type ChatGPTUser } from "@/app/chatgpt-auth";
 import { ensureSchema } from "@/db/runtime";
+import { canEditCellar, type CellarRole } from "@/lib/cellar-access";
 
 export type AppUser = ChatGPTUser & { isDemo: boolean };
 
@@ -29,13 +30,36 @@ export async function ensureAppUser(user: AppUser): Promise<D1Database> {
   return database;
 }
 
-export async function requireMember(database: D1Database, userId: string, cellarId: string): Promise<void> {
+export async function requireMember(database: D1Database, userId: string, cellarId: string): Promise<CellarRole> {
   const membership = await database
-    .prepare("SELECT 1 AS found FROM memberships WHERE cellar_id = ? AND user_id = ? LIMIT 1")
+    .prepare("SELECT role FROM memberships WHERE cellar_id = ? AND user_id = ? LIMIT 1")
     .bind(cellarId, userId)
-    .first();
+    .first<{ role: CellarRole }>();
   if (!membership) {
     const error = new Error("Du har ikke tilgang til dette vinskapet.");
+    Object.assign(error, { status: 403 });
+    throw error;
+  }
+  return membership.role;
+}
+
+export async function requireCellarEditor(database: D1Database, userId: string, cellarId: string): Promise<CellarRole> {
+  const role = await requireMember(database, userId, cellarId);
+  if (!canEditCellar(role)) {
+    const error = new Error("Du har kun lesetilgang til dette vinskapet.");
+    Object.assign(error, { status: 403 });
+    throw error;
+  }
+  return role;
+}
+
+export async function requireCellarOwner(database: D1Database, userId: string, cellarId: string): Promise<void> {
+  const cellar = await database
+    .prepare("SELECT 1 AS found FROM cellars WHERE id = ? AND created_by = ? LIMIT 1")
+    .bind(cellarId, userId)
+    .first();
+  if (!cellar) {
+    const error = new Error("Bare eieren kan endre tilgangen til vinskapet.");
     Object.assign(error, { status: 403 });
     throw error;
   }

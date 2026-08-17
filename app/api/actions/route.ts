@@ -17,7 +17,8 @@ import { estimateDrinkWindow, normalizeBarcode, normalizeVintage, parseStringLis
 import { SERVING_STYLE_VALUES, normalizeFoodPairings, normalizeServingStyle } from "@/lib/wine-profile";
 import { candidateInternetSourceIds } from "@/lib/wine-sources";
 import { VINMONOPOLET_PRIMARY_SOURCE_ID } from "@/lib/vinmonopolet-url";
-import { ensureAppUser, getAppUser, jsonError, requireMember } from "@/lib/server-auth";
+import { isShareAccessRole } from "@/lib/cellar-access";
+import { ensureAppUser, getAppUser, jsonError, requireCellarEditor, requireCellarOwner } from "@/lib/server-auth";
 import { isValidPurchaseDate, parsePurchasePriceOre, stableMiddayTimestamp, todayInTimeZone } from "@/lib/purchase";
 import { normalizeTagQuery } from "@/lib/tag-management";
 
@@ -342,17 +343,20 @@ export async function POST(request: Request) {
       const token = required(body.token, "Invitasjonslenke", 128);
       const tokenHash = await sha256(token);
       const invite = await database
-        .prepare(`SELECT id, cellar_id AS cellarId, email, status, expires_at AS expiresAt
+        .prepare(`SELECT id, cellar_id AS cellarId, email, role, status, expires_at AS expiresAt
           FROM invitations WHERE token_hash = ? LIMIT 1`)
         .bind(tokenHash)
-        .first<{ id: string; cellarId: string; email: string | null; status: string; expiresAt: string }>();
+        .first<{ id: string; cellarId: string; email: string | null; role: string; status: string; expiresAt: string }>();
       if (!invite || invite.status !== "pending") fail("Invitasjonen er ugyldig eller allerede brukt.", 410);
       if (new Date(invite.expiresAt) <= new Date()) fail("Invitasjonen har utløpt.", 410);
       if (invite.email && invite.email.toLowerCase() !== user.email.toLowerCase()) {
         fail("Invitasjonen er sendt til en annen e-postadresse.", 403);
       }
       await database.batch([
-        database.prepare("INSERT OR IGNORE INTO memberships (cellar_id, user_id) VALUES (?, ?)").bind(invite.cellarId, user.userId),
+        database.prepare(`INSERT INTO memberships (cellar_id, user_id, role) VALUES (?, ?, ?)
+          ON CONFLICT(cellar_id, user_id) DO UPDATE SET role = CASE
+            WHEN memberships.role = 'owner' THEN memberships.role ELSE excluded.role END`)
+          .bind(invite.cellarId, user.userId, isShareAccessRole(invite.role) ? invite.role : "member"),
         database.prepare(`UPDATE invitations SET status = 'accepted', accepted_by = ?, accepted_at = CURRENT_TIMESTAMP
           WHERE id = ? AND status = 'pending'`).bind(user.userId, invite.id),
       ]);
@@ -360,22 +364,41 @@ export async function POST(request: Request) {
     }
 
     const cellarId = required(body.cellarId, "Vinskap", 80);
-    await requireMember(database, user.userId, cellarId);
 
     if (action === "invite") {
+      await requireCellarOwner(database, user.userId, cellarId);
       const email = text(body.email, 180).toLowerCase() || null;
       if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail("Skriv inn en gyldig e-postadresse.");
+      const role = isShareAccessRole(body.role) ? body.role : null;
+      if (!role) fail("Velg hvilken tilgang personen skal få.");
       const token = invitationToken();
       const tokenHash = await sha256(token);
       const inviteId = crypto.randomUUID();
       const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
       await database
-        .prepare(`INSERT INTO invitations (id, cellar_id, email, token_hash, expires_at, created_by)
-          VALUES (?, ?, ?, ?, ?, ?)`) 
-        .bind(inviteId, cellarId, email, tokenHash, expiresAt, user.userId)
+        .prepare(`INSERT INTO invitations (id, cellar_id, email, role, token_hash, expires_at, created_by)
+          VALUES (?, ?, ?, ?, ?, ?, ?)`)
+        .bind(inviteId, cellarId, email, role, tokenHash, expiresAt, user.userId)
         .run();
       return Response.json({ ok: true, token, expiresAt }, { status: 201 });
     }
+
+    if (action === "updateMemberRole") {
+      await requireCellarOwner(database, user.userId, cellarId);
+      const memberId = required(body.memberId, "Medlem", 100);
+      const role = isShareAccessRole(body.role) ? body.role : null;
+      if (!role) fail("Velg en gyldig tilgang.");
+      if (memberId === user.userId) fail("Eierens tilgang kan ikke endres.");
+      const result = await database.prepare(`UPDATE memberships SET role = ?
+        WHERE cellar_id = ? AND user_id = ?
+          AND user_id <> (SELECT created_by FROM cellars WHERE id = ?)`)
+        .bind(role, cellarId, memberId, cellarId)
+        .run();
+      if (Number(result.meta?.changes ?? 0) !== 1) fail("Medlemmet finnes ikke, eller tilgangen kan ikke endres.", 404);
+      return Response.json({ ok: true, memberId, role });
+    }
+
+    await requireCellarEditor(database, user.userId, cellarId);
 
     if (action === "updateBottleDetails") {
       const bottleId = required(body.bottleId, "Flaske", 80);

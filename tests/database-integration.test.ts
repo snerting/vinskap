@@ -92,6 +92,25 @@ test("same barcode supports multiple vintages without cross-cellar leakage", asy
   db.close();
 });
 
+test("invitation access survives migration and can be set to view-only", async () => {
+  const db = await database("0011_light_maverick.sql");
+  db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A')");
+  db.run("INSERT INTO cellars (id,name,created_by) VALUES ('c1','A sitt','u1')");
+  db.run(`INSERT INTO invitations (id,cellar_id,email,token_hash,expires_at,created_by)
+    VALUES ('legacy','c1','legacy@example.no','legacy-hash','2099-01-01','u1')`);
+
+  await applyMigration(db, "0012_slow_frog_thor.sql");
+
+  assert.deepEqual(db.exec("SELECT id,role FROM invitations")[0].values, [["legacy", "member"]]);
+  db.run(`INSERT INTO invitations (id,cellar_id,email,role,token_hash,expires_at,created_by)
+    VALUES ('viewer','c1','viewer@example.no','viewer','viewer-hash','2099-01-01','u1')`);
+  assert.deepEqual(db.exec("SELECT id,role FROM invitations ORDER BY id")[0].values, [
+    ["legacy", "member"],
+    ["viewer", "viewer"],
+  ]);
+  db.close();
+});
+
 test("legacy vintage tags migrate once and bottles with the same barcode can diverge", async () => {
   const db = await database("0010_magenta_black_cat.sql");
   db.run("INSERT INTO users (id,email,display_name) VALUES ('u1','a@example.no','A')");

@@ -124,6 +124,11 @@ select { appearance: none; padding-right: 36px; }
 .cellar-selector--compact .cellar-selector__control > svg { right: 3px; }
 .offline-banner { position: sticky; top: 0; z-index: 50; display: flex; min-height: 40px; align-items: center; justify-content: center; gap: 8px; padding: 8px 16px; background: var(--gold-soft); color: #705018; font-size: .82rem; font-weight: 700; text-align: center; }
 .offline-banner svg { width: 17px; height: 17px; }
+.read-only-banner { display: flex; max-width: 1180px; align-items: center; gap: 10px; margin: 14px auto 0; padding: 11px 16px; border: 1px solid #d8c89f; border-radius: 14px; background: var(--gold-soft); color: #705018; }
+.read-only-banner > svg { width: 19px; height: 19px; flex: 0 0 auto; }
+.read-only-banner > span { display: grid; gap: 2px; }
+.read-only-banner b { font-size: .8rem; }
+.read-only-banner small { font-size: .72rem; }
 .desktop-sidebar { display: none; }
 .mobile-nav { position: fixed; z-index: 60; right: 0; bottom: 0; left: 0; display: grid; height: calc(74px + env(safe-area-inset-bottom)); grid-template-columns: repeat(4, 1fr); align-items: start; padding: 7px 8px env(safe-area-inset-bottom); border-top: 1px solid rgba(222,211,204,.9); background: rgba(255,253,249,.96); box-shadow: 0 -12px 32px rgba(50,31,37,.06); backdrop-filter: blur(18px); }
 .mobile-nav button { display: grid; min-height: 58px; place-items: center; align-content: center; gap: 3px; border: 0; background: transparent; color: #87787e; }
@@ -289,6 +294,8 @@ select { appearance: none; padding-right: 36px; }
 .tag-library-card__summary small { overflow: hidden; color: var(--muted); font-size: .72rem; text-overflow: ellipsis; white-space: nowrap; }
 .tag-library-card__action { display: inline-flex; grid-column: 2; grid-row: 1 / 3; align-items: center; gap: 5px; color: var(--wine); font-size: .78rem; font-weight: 800; }
 .tag-library-card__action svg { width: 17px; }
+.tag-library-card--read-only { cursor: default; }
+.tag-library-card--read-only:hover { border-color: var(--line); box-shadow: var(--shadow-sm); transform: none; }
 .account-card { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 14px; }
 .account-card h2 { margin: 3px 0; font-family: Georgia, serif; font-size: 1.45rem; font-weight: 500; }
 .account-card p { margin: 0; font-size: .84rem; }
@@ -424,9 +431,21 @@ select { appearance: none; padding-right: 36px; }
 .member-list__badges { display: flex; align-items: center; justify-content: flex-end; gap: 5px; }
 .member-list em { padding: 4px 7px; border-radius: 999px; background: var(--surface); color: var(--muted); font-size: .68rem; font-style: normal; font-weight: 780; white-space: nowrap; }
 .member-list em.member-list__owner { background: var(--wine-soft); color: var(--wine); }
+.member-list em.member-list__viewer { background: var(--gold-soft); color: #76531b; }
 .member-list em.member-list__self { background: var(--sage-soft); color: var(--sage); }
+.member-access-control { position: relative; }
+.member-access-control select { min-height: 34px; max-width: 155px; padding: 5px 28px 5px 9px; border-radius: 10px; background: var(--surface); font-size: .72rem; font-weight: 760; }
+.member-access-control > svg { position: absolute; top: 8px; right: 7px; width: 17px; height: 17px; color: var(--wine); pointer-events: none; }
 .invite-card > p, .data-card > p { font-size: .86rem; }
 .invite-card form { display: grid; gap: 12px; }
+.permission-choice { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.permission-choice legend { margin-bottom: 7px; font-size: .78rem; font-weight: 760; }
+.permission-choice > label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 13px; background: var(--paper); cursor: pointer; }
+.permission-choice > label:has(input:checked) { border-color: #a65c77; background: var(--wine-soft); }
+.permission-choice input { width: 17px; height: 17px; accent-color: var(--wine); }
+.permission-choice label > span { display: grid; gap: 2px; }
+.permission-choice b { font-size: .8rem; }
+.permission-choice small { color: var(--muted); font-size: .7rem; }
 .invite-link { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px; margin-top: 14px; padding: 12px; border-radius: 14px; background: var(--sage-soft); color: #41573f; }
 .invite-link > svg { width: 22px; }
 .invite-link > span { display: grid; gap: 2px; }
@@ -1000,6 +1019,8 @@ select { appearance: none; padding-right: 36px; }
   .accounting-activity-wines > li { grid-template-columns: 54px minmax(0, 1fr) auto; }
   .accounting-activity-wine-value { display: grid; grid-column: auto; justify-items: end; padding-top: 0; border-top: 0; }
   .invite-card form { grid-template-columns: 1fr auto; align-items: end; }
+  .permission-choice { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .permission-choice legend { grid-column: 1 / -1; }
   .invite-link { grid-template-columns: auto 1fr auto; }
   .invite-link button { grid-column: auto; }
   .cellar-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1145,6 +1166,7 @@ select { appearance: none; padding-right: 36px; }
 :root[data-theme="dark"] textarea { background: #211a1e; }
 :root[data-theme="dark"] .cellar-selector--compact select { background: transparent; }
 :root[data-theme="dark"] .offline-banner { background: #3a2d1c; color: #e0b35d; }
+:root[data-theme="dark"] .read-only-banner { border-color: #5e4a28; background: #3a2d1c; color: #e0b35d; }
 
 /* Bildebasert vinidentifikasjon */
 .label-scan-modal { width: min(760px, calc(100vw - 20px)); max-width: 760px; max-height: min(920px, calc(100svh - 20px)); overflow: auto; overscroll-behavior: contain; }

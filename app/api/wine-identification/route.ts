@@ -8,7 +8,7 @@ import {
 } from "@/lib/openai-wine-identification";
 import { sha256Hex, type AllowedImageMime } from "@/lib/label-image-security";
 import { discardAnalysisImageObjects } from "@/lib/label-image-retention";
-import { ensureAppUser, getAppUser, requireMember } from "@/lib/server-auth";
+import { ensureAppUser, getAppUser, requireCellarEditor } from "@/lib/server-auth";
 import {
   WINE_IDENTIFICATION_PROMPT_VERSION,
   WINE_IDENTIFICATION_SCHEMA_VERSION,
@@ -122,7 +122,7 @@ export async function POST(request: Request) {
     database = await ensureAppUser(user);
     const body = await request.json() as Payload;
     const cellarId = text(body.cellarId, 80);
-    await requireMember(database, user.userId, cellarId);
+    await requireCellarEditor(database, user.userId, cellarId);
     const rawBarcode = text(body.barcode, 40);
     const rawVinmonopoletUrl = text(body.vinmonopoletUrl, 1_000);
     const rawLabelSessionId = text(body.labelSessionId, 60);

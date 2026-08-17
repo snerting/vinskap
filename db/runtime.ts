@@ -31,6 +31,7 @@ const SCHEMA_STATEMENTS = [
     id TEXT PRIMARY KEY NOT NULL,
     cellar_id TEXT NOT NULL REFERENCES cellars(id) ON DELETE CASCADE,
     email TEXT,
+    role TEXT NOT NULL DEFAULT 'member',
     token_hash TEXT NOT NULL UNIQUE,
     status TEXT NOT NULL DEFAULT 'pending',
     expires_at TEXT NOT NULL,
@@ -277,6 +278,10 @@ const PRODUCT_LOOKUP_CACHE_COLUMNS = [
   ["cache_version", "ALTER TABLE product_lookup_cache ADD COLUMN cache_version INTEGER NOT NULL DEFAULT 1"],
 ] as const;
 
+const INVITATION_COLUMNS = [
+  ["role", "ALTER TABLE invitations ADD COLUMN role TEXT NOT NULL DEFAULT 'member'"],
+] as const;
+
 async function ensureVintageProfileColumns(database: D1Database): Promise<void> {
   const result = await database.prepare("PRAGMA table_info(wine_vintages)").all<{ name: string }>();
   const existing = new Set((result.results ?? []).map((column) => column.name));
@@ -299,6 +304,15 @@ async function ensureProductLookupCacheColumns(database: D1Database): Promise<vo
   const result = await database.prepare("PRAGMA table_info(product_lookup_cache)").all<{ name: string }>();
   const existing = new Set((result.results ?? []).map((column) => column.name));
   const missing = PRODUCT_LOOKUP_CACHE_COLUMNS.filter(([name]) => !existing.has(name));
+  if (missing.length) {
+    await database.batch(missing.map(([, statement]) => database.prepare(statement)));
+  }
+}
+
+async function ensureInvitationColumns(database: D1Database): Promise<void> {
+  const result = await database.prepare("PRAGMA table_info(invitations)").all<{ name: string }>();
+  const existing = new Set((result.results ?? []).map((column) => column.name));
+  const missing = INVITATION_COLUMNS.filter(([name]) => !existing.has(name));
   if (missing.length) {
     await database.batch(missing.map(([, statement]) => database.prepare(statement)));
   }
@@ -327,6 +341,7 @@ export async function ensureSchema(): Promise<D1Database> {
     await ensureWineProductColumns(database);
     await ensureVintageProfileColumns(database);
     await ensureProductLookupCacheColumns(database);
+    await ensureInvitationColumns(database);
     await database.prepare("PRAGMA optimize").run();
     await purgeQueuedLabelImages(database, getLabelBucket).catch(() => undefined);
   })().catch((error) => {

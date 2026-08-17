@@ -1,6 +1,6 @@
 import { getLabelBucket } from "@/db/runtime";
 import { labelImageUrl } from "@/lib/label-image-retention";
-import { ensureAppUser, getAppUser, jsonError, requireMember } from "@/lib/server-auth";
+import { ensureAppUser, getAppUser, jsonError, requireCellarEditor, requireMember } from "@/lib/server-auth";
 
 export const dynamic = "force-dynamic";
 
@@ -53,6 +53,7 @@ export async function DELETE(_request: Request, context: { params: Promise<{ id:
     const { id } = await context.params;
     const authorized = await authorizedImage(id);
     if ("response" in authorized) return authorized.response;
+    await requireCellarEditor(authorized.database, authorized.user.userId, authorized.image.cellarId);
     if (authorized.image.usedAsOverview) {
       return Response.json({ error: "Bildet brukes som oversiktsbilde for en vin." }, { status: 409 });
     }
