@@ -398,6 +398,19 @@ export async function POST(request: Request) {
       return Response.json({ ok: true, memberId, role });
     }
 
+    if (action === "removeMember") {
+      await requireCellarOwner(database, user.userId, cellarId);
+      const memberId = required(body.memberId, "Medlem", 100);
+      if (memberId === user.userId) fail("Eieren kan ikke fjernes fra sitt eget vinskap.");
+      const result = await database.prepare(`DELETE FROM memberships
+        WHERE cellar_id = ? AND user_id = ?
+          AND user_id <> (SELECT created_by FROM cellars WHERE id = ?)`)
+        .bind(cellarId, memberId, cellarId)
+        .run();
+      if (Number(result.meta?.changes ?? 0) !== 1) fail("Medlemmet finnes ikke, eller tilgangen kan ikke fjernes.", 404);
+      return Response.json({ ok: true, memberId });
+    }
+
     await requireCellarEditor(database, user.userId, cellarId);
 
     if (action === "updateBottleDetails") {

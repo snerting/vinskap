@@ -122,6 +122,9 @@ test("frames the former active-cellar card as a member overview", async () => {
   assert.match(memberCard, />Tilgang</);
   assert.match(memberCard, />Medlemmer</);
   assert.match(memberCard, /member-list__owner/);
+  assert.match(memberCard, /Fjern tilgang for/);
+  assert.match(memberCard, /title="Fjern medlem"/);
+  assert.match(memberCard, /Fjern tilgang<\/button>/);
   assert.doesNotMatch(memberCard, />Aktivt vinskap</);
 });
 

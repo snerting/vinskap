@@ -436,6 +436,8 @@ select { appearance: none; padding-right: 36px; }
 .member-access-control { position: relative; }
 .member-access-control select { min-height: 34px; max-width: 155px; padding: 5px 28px 5px 9px; border-radius: 10px; background: var(--surface); font-size: .72rem; font-weight: 760; }
 .member-access-control > svg { position: absolute; top: 8px; right: 7px; width: 17px; height: 17px; color: var(--wine); pointer-events: none; }
+.member-remove-button { width: 34px; min-height: 34px; border-radius: 10px; background: color-mix(in srgb, var(--danger) 8%, transparent); color: var(--danger); }
+.member-remove-button:hover { background: color-mix(in srgb, var(--danger) 15%, transparent); }
 .invite-card > p, .data-card > p { font-size: .86rem; }
 .invite-card form { display: grid; gap: 12px; }
 .permission-choice { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
@@ -516,7 +518,7 @@ select { appearance: none; padding-right: 36px; }
 .tag-manager-empty h2 { margin-bottom: 5px; font-family: Georgia, serif; font-size: 1.35rem; font-weight: 500; }
 .tag-manager-empty p { max-width: 360px; margin-bottom: 17px; font-size: .84rem; }
 .tag-manager-error { margin-top: 12px; }
-.tag-action-modal, .tag-confirm-modal { width: min(100%, 460px); }
+.tag-action-modal, .tag-confirm-modal, .member-remove-modal { width: min(100%, 460px); }
 .tag-action-sheet { display: grid; gap: 7px; padding: 14px 14px calc(18px + env(safe-area-inset-bottom)); }
 .tag-action-sheet > button { display: grid; min-height: 64px; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 11px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 15px; background: var(--paper); text-align: left; }
 .tag-action-sheet > button > svg:first-child { width: 20px; color: var(--wine); }
@@ -525,13 +527,13 @@ select { appearance: none; padding-right: 36px; }
 .tag-action-sheet b, .tag-action-sheet small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag-action-sheet small { color: var(--muted); font-size: .7rem; font-weight: 550; }
 .tag-action-sheet > button.danger > svg:first-child, .tag-action-sheet > button.danger b { color: var(--danger); }
-.tag-confirm-dialog { display: grid; gap: 18px; padding: 20px; }
-.tag-confirm-dialog > div:first-child { display: grid; grid-template-columns: 42px minmax(0, 1fr); align-items: start; gap: 12px; }
-.tag-confirm-dialog > div:first-child > svg { width: 42px; height: 42px; padding: 10px; border-radius: 14px; background: var(--wine-soft); color: var(--wine); }
-.tag-confirm-dialog > div:first-child > span { display: grid; min-width: 0; gap: 5px; }
-.tag-confirm-dialog > div:first-child p { margin: 0; font-size: .8rem; line-height: 1.5; }
-.tag-confirm-dialog > div:first-child.danger > svg { background: color-mix(in srgb, var(--danger) 12%, var(--surface)); color: var(--danger); }
-.tag-confirm-dialog .button-row { justify-content: flex-end; }
+.tag-confirm-dialog, .member-remove-dialog { display: grid; gap: 18px; padding: 20px; }
+:is(.tag-confirm-dialog, .member-remove-dialog) > div:first-child { display: grid; grid-template-columns: 42px minmax(0, 1fr); align-items: start; gap: 12px; }
+:is(.tag-confirm-dialog, .member-remove-dialog) > div:first-child > svg { width: 42px; height: 42px; padding: 10px; border-radius: 14px; background: var(--wine-soft); color: var(--wine); }
+:is(.tag-confirm-dialog, .member-remove-dialog) > div:first-child > span { display: grid; min-width: 0; gap: 5px; }
+:is(.tag-confirm-dialog, .member-remove-dialog) > div:first-child p { margin: 0; font-size: .8rem; line-height: 1.5; }
+:is(.tag-confirm-dialog, .member-remove-dialog) > div:first-child.danger > svg { background: color-mix(in srgb, var(--danger) 12%, var(--surface)); color: var(--danger); }
+:is(.tag-confirm-dialog, .member-remove-dialog) .button-row { justify-content: flex-end; }
 .new-cellar-form { display: grid; gap: 18px; padding: 20px; }
 .new-cellar-form > p { margin: 0; }
 .new-cellar-form .button-row { justify-content: flex-end; }

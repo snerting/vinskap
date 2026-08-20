@@ -41,5 +41,7 @@ test("all cellar mutation endpoints require write access", async () => {
     assert.match(source, /requireCellarEditor/, `${files[index]} should enforce write access`);
   }
   assert.match(sources[0], /action === "updateMemberRole"/);
+  assert.match(sources[0], /action === "removeMember"/);
+  assert.match(sources[0], /DELETE FROM memberships/);
   assert.match(sources[0], /requireCellarOwner/);
 });

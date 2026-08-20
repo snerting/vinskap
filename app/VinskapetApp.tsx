@@ -1678,6 +1678,7 @@ function ProfileScreen({ data, canEdit, isOwner, action, refresh, view, onOpenTa
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [busyMemberId, setBusyMemberId] = useState<string | null>(null);
+  const [removeMemberTarget, setRemoveMemberTarget] = useState<Member | null>(null);
   const [memberError, setMemberError] = useState<string | null>(null);
   const [memberStatus, setMemberStatus] = useState("");
   const tagCardRef = useRef<HTMLButtonElement | null>(null);
@@ -1702,6 +1703,23 @@ function ProfileScreen({ data, canEdit, isOwner, action, refresh, view, onOpenTa
       setMemberStatus(`${member.displayName} har nå tilgangsnivået «${accessRoleLabel(role)}».`);
     } catch (caught) {
       setMemberError(caught instanceof Error ? caught.message : "Tilgangen kunne ikke endres.");
+    } finally {
+      setBusyMemberId(null);
+    }
+  };
+  const removeMember = async () => {
+    const member = removeMemberTarget;
+    if (!member || !isOwner || member.role === "owner") return;
+    setBusyMemberId(member.id);
+    setMemberError(null);
+    setMemberStatus("");
+    try {
+      await action({ action: "removeMember", memberId: member.id });
+      await refresh(true);
+      setRemoveMemberTarget(null);
+      setMemberStatus(`${member.displayName} har ikke lenger tilgang til vinskapet.`);
+    } catch (caught) {
+      setMemberError(caught instanceof Error ? caught.message : "Tilgangen kunne ikke fjernes.");
     } finally {
       setBusyMemberId(null);
     }
@@ -1771,7 +1789,7 @@ function ProfileScreen({ data, canEdit, isOwner, action, refresh, view, onOpenTa
                     <span className="avatar">{member.displayName.slice(0, 1).toUpperCase()}</span>
                     <span><b>{member.displayName}</b><small>{member.email}</small></span>
                     <span className="member-list__badges">
-                      {isOwner && !memberIsOwner ? <label className="member-access-control"><span className="sr-only">Tilgang for {member.displayName}</span><select value={member.role === "viewer" ? "viewer" : "member"} disabled={busyMemberId === member.id} onChange={(event) => void changeMemberRole(member, event.target.value as ShareAccessRole)}><option value="member">Kan administrere</option><option value="viewer">Kun visning</option></select>{busyMemberId === member.id && <LoaderCircle className="spin" aria-hidden="true" />}</label> : <em className={memberIsOwner ? "member-list__owner" : member.role === "viewer" ? "member-list__viewer" : ""}>{accessRoleLabel(memberIsOwner ? "owner" : member.role)}</em>}
+                      {isOwner && !memberIsOwner ? <><label className="member-access-control"><span className="sr-only">Tilgang for {member.displayName}</span><select value={member.role === "viewer" ? "viewer" : "member"} disabled={busyMemberId === member.id} onChange={(event) => void changeMemberRole(member, event.target.value as ShareAccessRole)}><option value="member">Kan administrere</option><option value="viewer">Kun visning</option></select>{busyMemberId === member.id && <LoaderCircle className="spin" aria-hidden="true" />}</label><button className="icon-button member-remove-button" type="button" onClick={() => { setMemberError(null); setMemberStatus(""); setRemoveMemberTarget(member); }} disabled={busyMemberId !== null} aria-label={`Fjern tilgang for ${member.displayName}`}><Trash2 aria-hidden="true" /></button></> : <em className={memberIsOwner ? "member-list__owner" : member.role === "viewer" ? "member-list__viewer" : ""}>{accessRoleLabel(memberIsOwner ? "owner" : member.role)}</em>}
                       {member.id === data.user.id && <em className="member-list__self">Deg</em>}
                     </span>
                   </li>
@@ -1781,13 +1799,20 @@ function ProfileScreen({ data, canEdit, isOwner, action, refresh, view, onOpenTa
           {memberError && <p className="form-error" role="alert"><AlertTriangle aria-hidden="true" />{memberError}</p>}
           {memberStatus && <p className="sr-only" role="status" aria-live="polite">{memberStatus}</p>}
         </section>
+        {removeMemberTarget && <Modal title="Fjern medlem" onClose={() => setRemoveMemberTarget(null)} closeDisabled={busyMemberId === removeMemberTarget.id} className="member-remove-modal">
+          <div className="member-remove-dialog">
+            <div className="danger"><Trash2 aria-hidden="true" /><span><b>Fjern {removeMemberTarget.displayName}?</b><p>{removeMemberTarget.email} mister umiddelbart all tilgang til «{data.cellar?.name}». Personen kan få tilgang igjen gjennom en ny invitasjon.</p></span></div>
+            {memberError && <p className="form-error" role="alert"><AlertTriangle aria-hidden="true" />{memberError}</p>}
+            <div className="button-row"><button className="secondary-button" type="button" onClick={() => setRemoveMemberTarget(null)} disabled={busyMemberId === removeMemberTarget.id}>Avbryt</button><button className="danger-button" type="button" onClick={() => void removeMember()} disabled={busyMemberId === removeMemberTarget.id}>{busyMemberId === removeMemberTarget.id ? <LoaderCircle className="spin" aria-hidden="true" /> : <Trash2 aria-hidden="true" />} Fjern tilgang</button></div>
+          </div>
+        </Modal>}
         <section className="profile-card theme-card"><div className="card-title"><span>{theme === "dark" ? <Moon /> : <Sun />}</span><div><span className="eyebrow">Utseende</span><h2>Velg tema</h2></div></div><div className="theme-choice" role="group" aria-label="Velg lyst eller mørkt tema"><button type="button" className={theme === "light" ? "selected" : ""} aria-pressed={theme === "light"} onClick={() => setTheme("light")}><Sun /><span><b>Lyst</b><small>Rolig og luftig</small></span>{theme === "light" && <Check />}</button><button type="button" className={theme === "dark" ? "selected" : ""} aria-pressed={theme === "dark"} onClick={() => setTheme("dark")}><Moon /><span><b>Mørkt</b><small>Behagelig i dempet lys</small></span>{theme === "dark" && <Check />}</button></div></section>
         {canEdit ? <button ref={tagCardRef} className="profile-card tag-library-card" type="button" onClick={openTags} aria-label={`Administrer merkelapper. ${tagSummary.total} totalt, ${tagSummary.unused} uten viner.`}>
           <div className="card-title"><span><Tags aria-hidden="true" /></span><div className="tag-library-card__title"><span className="eyebrow">Organisering</span><strong>Merkelapper</strong></div></div>
           <span className="tag-library-card__summary"><b>{tagSummary.total} {tagSummary.total === 1 ? "merkelapp" : "merkelapper"}</b><small>{tagSummary.total === 0 ? "Ingen opprettet ennå" : tagSummary.unused ? `${tagSummary.unused} uten viner` : "Alle er i bruk"}</small></span>
           <span className="tag-library-card__action">Administrer <ChevronRight aria-hidden="true" /></span>
         </button> : <section className="profile-card tag-library-card tag-library-card--read-only"><div className="card-title"><span><Tags aria-hidden="true" /></span><div className="tag-library-card__title"><span className="eyebrow">Organisering</span><strong>Merkelapper</strong></div></div><span className="tag-library-card__summary"><b>{tagSummary.total} {tagSummary.total === 1 ? "merkelapp" : "merkelapper"}</b><small>Merkelappene vises på flaskene</small></span></section>}
-        {isOwner && <section className="profile-card invite-card"><div className="card-title"><span><Share2 /></span><div><span className="eyebrow">Inviter et medlem</span><h2>Del vinskapet</h2></div></div><p>Lenken er gyldig i syv dager og kan bare brukes av e-postadressen du oppgir.</p><form onSubmit={createInvite}><label>E-postadresse<input type="email" value={email} onChange={(event) => { setEmail(event.target.value); setInviteLink(null); }} placeholder="navn@eksempel.no" required /></label><fieldset className="permission-choice"><legend>Tilgang</legend><label><input type="radio" name="invite-role" value="member" checked={inviteRole === "member"} onChange={() => { setInviteRole("member"); setInviteLink(null); }} /><span><b>Kan administrere</b><small>Legge til, endre, drikke og fjerne vin</small></span></label><label><input type="radio" name="invite-role" value="viewer" checked={inviteRole === "viewer"} onChange={() => { setInviteRole("viewer"); setInviteLink(null); }} /><span><b>Kun visning</b><small>Kan bare se innholdet i vinskapet</small></span></label></fieldset><button className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Share2 />} Lag invitasjon</button></form>{inviteLink && <div className="invite-link" role="status"><CircleCheck /><span><b>Invitasjonen er klar</b><small>{email} får «{accessRoleLabel(inviteRole)}».</small></span><button className="secondary-button" onClick={copy}>{copied ? <Check /> : <Copy />}{copied ? "Kopiert" : "Kopier"}</button></div>}</section>}
+        {isOwner && <section className="profile-card invite-card"><div className="card-title"><span><Share2 /></span><div><span className="eyebrow">Inviter et medlem</span><h2>Del vinskapet</h2></div></div><p>Lenken er gyldig i syv dager og kan bare brukes av e-postadressen du oppgir.</p><form onSubmit={createInvite}><label>E-postadresse<input type="email" value={email} onChange={(event) => { setEmail(event.target.value); setInviteLink(null); }} placeholder="navn@eksempel.no" required /></label><fieldset className="permission-choice"><legend>Tilgang</legend><label aria-label="Kan administrere"><input type="radio" name="invite-role" value="member" checked={inviteRole === "member"} onChange={() => { setInviteRole("member"); setInviteLink(null); }} /><span><b>Kan administrere</b><small>Legge til, endre, drikke og fjerne vin</small></span></label><label aria-label="Kun visning"><input type="radio" name="invite-role" value="viewer" checked={inviteRole === "viewer"} onChange={() => { setInviteRole("viewer"); setInviteLink(null); }} /><span><b>Kun visning</b><small>Kan bare se innholdet i vinskapet</small></span></label></fieldset><button className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <Share2 />} Lag invitasjon</button></form>{inviteLink && <div className="invite-link" role="status"><CircleCheck /><span><b>Invitasjonen er klar</b><small>{email} får «{accessRoleLabel(inviteRole)}».</small></span><button className="secondary-button" onClick={copy}>{copied ? <Check /> : <Copy />}{copied ? "Kopiert" : "Kopier"}</button></div>}</section>}
         <section className="profile-card data-card"><div className="card-title"><span><RefreshCw /></span><div><span className="eyebrow">Lagring</span><h2>Alt er lagret</h2></div></div><p>Endringene dine lagres automatisk og vises for alle som har tilgang til vinskapet.</p><small>Sist lagret {data.syncedAt ? displayDate(data.syncedAt) : "nå"}</small></section>
       </div>
     </div>
